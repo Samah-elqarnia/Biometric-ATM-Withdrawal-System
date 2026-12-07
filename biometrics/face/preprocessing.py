@@ -1,22 +1,8 @@
-from io import BytesIO
-
 import numpy as np
 from PIL import Image, ImageOps
 
-from biometrics.errors import InvalidImageError, LowImageQualityError
-
-
-def decode_image(image_bytes: bytes) -> Image.Image:
-    if not isinstance(image_bytes, (bytes, bytearray)):
-        raise InvalidImageError("Image input must be bytes")
-    if len(image_bytes) == 0:
-        raise InvalidImageError("Empty image")
-    try:
-        image = Image.open(BytesIO(bytes(image_bytes)))
-        image.load()
-    except Exception as exc:
-        raise InvalidImageError("Image cannot be decoded") from exc
-    return image
+from biometrics.errors import LowImageQualityError
+from biometrics.image_io import decode_image
 
 
 def preprocess_face(image_bytes: bytes) -> np.ndarray:
@@ -28,8 +14,12 @@ def preprocess_face(image_bytes: bytes) -> np.ndarray:
     array = np.asarray(image.resize((128, 128), Image.Resampling.BILINEAR), dtype=np.float32)
     mean = float(array.mean())
     std = float(array.std())
+    if mean < 25.0 or mean > 230.0:
+        raise LowImageQualityError("Face image is poorly exposed")
     if std < 2.0:
         raise LowImageQualityError("Face image has insufficient contrast")
 
     array = (array - mean) / (std + 1e-8)
+    if float(np.abs(np.diff(array, axis=1)).mean()) < 0.04:
+        raise LowImageQualityError("Face image is too blurred")
     return array

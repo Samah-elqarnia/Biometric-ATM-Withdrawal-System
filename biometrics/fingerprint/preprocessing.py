@@ -1,21 +1,12 @@
-from io import BytesIO
-
 import numpy as np
 from PIL import Image, ImageOps
 
-from biometrics.errors import InvalidImageError, LowImageQualityError
+from biometrics.errors import LowImageQualityError
+from biometrics.image_io import decode_image
 
 
 def preprocess_fingerprint(image_bytes: bytes) -> np.ndarray:
-    if not isinstance(image_bytes, (bytes, bytearray)):
-        raise InvalidImageError("Fingerprint input must be bytes")
-    if len(image_bytes) == 0:
-        raise InvalidImageError("Empty fingerprint image")
-    try:
-        image = Image.open(BytesIO(bytes(image_bytes))).convert("L")
-        image = ImageOps.exif_transpose(image)
-    except Exception as exc:
-        raise InvalidImageError("Fingerprint image cannot be decoded") from exc
+    image = ImageOps.exif_transpose(decode_image(image_bytes)).convert("L")
 
     if image.width < 32 or image.height < 32:
         raise LowImageQualityError("Fingerprint image is too small")

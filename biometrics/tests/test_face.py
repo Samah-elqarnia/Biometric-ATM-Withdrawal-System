@@ -1,11 +1,13 @@
+import json
 from io import BytesIO
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageEnhance, ImageFilter
 
 from biometrics.api import extract_face_template
-from biometrics.errors import InvalidImageError, LowImageQualityError
+from biometrics.config import MAX_IMAGE_BYTES
+from biometrics.errors import InvalidImageError, InvalidTemplateError, LowImageQualityError
 from biometrics.face.feature_extraction import deserialize_face_template
 from biometrics.face.matching import match_embeddings
 
@@ -47,3 +49,35 @@ def test_blank_face_image_is_rejected():
     blank.save(output, format="PNG")
     with pytest.raises(LowImageQualityError):
         extract_face_template(output.getvalue())
+
+
+def test_contract_rejects_gif_and_oversize_image():
+    output = BytesIO()
+    Image.open(BytesIO(make_image(1))).save(output, format="GIF")
+    with pytest.raises(InvalidImageError):
+        extract_face_template(output.getvalue())
+    with pytest.raises(InvalidImageError):
+        extract_face_template(b"X" * (MAX_IMAGE_BYTES + 1))
+
+
+def test_blur_and_poor_lighting_are_rejected():
+    image = Image.open(BytesIO(make_image(8)))
+    for affected in (
+        image.filter(ImageFilter.GaussianBlur(16)),
+        ImageEnhance.Brightness(image).enhance(0.10),
+    ):
+        output = BytesIO()
+        affected.save(output, format="PNG")
+        with pytest.raises(LowImageQualityError):
+            extract_face_template(output.getvalue())
+
+
+def test_face_template_rejects_wrong_version_and_nonfinite_values():
+    template = json.loads(extract_face_template(make_image(1)))
+    template["model_version"] = "unsupported"
+    with pytest.raises(InvalidTemplateError):
+        deserialize_face_template(json.dumps(template).encode())
+    template["model_version"] = "face-demo-v1"
+    template["embedding"][0] = float("nan")
+    with pytest.raises(InvalidTemplateError):
+        deserialize_face_template(json.dumps(template).encode())
