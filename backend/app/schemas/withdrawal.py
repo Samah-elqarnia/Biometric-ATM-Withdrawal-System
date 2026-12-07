@@ -1,0 +1,26 @@
+from decimal import Decimal
+
+from pydantic import BaseModel, Field
+
+
+class WithdrawalIn(BaseModel):
+    client_id: str
+    account_id: str
+    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    challenge_id: str
+    session_id: str
+    idempotency_key: str = Field(min_length=8, max_length=100)
+
+
+class AlternativeIn(BaseModel):
+    client_id: str
+    account_id: str
+    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    idempotency_key: str = Field(min_length=8, max_length=100)
+    cnie_checked: bool
+
+
+class WithdrawalOut(BaseModel):
+    transaction_id: str
+    status: str
+    amount: Decimal
