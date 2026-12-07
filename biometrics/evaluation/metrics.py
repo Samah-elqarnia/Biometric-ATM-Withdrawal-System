@@ -13,8 +13,25 @@ def calculate_far_frr_eer(
 
     far = float(np.mean(negative >= threshold))
     frr = float(np.mean(positive < threshold))
+    eer_threshold = threshold
     eer = float((far + frr) / 2.0)
-    return {"far": far, "frr": frr, "eer": eer, "threshold": threshold}
+    thresholds = np.linspace(0.0, 1.0, 1001)
+    eer_difference = float("inf")
+    for candidate in thresholds:
+        candidate_far = float(np.mean(negative >= candidate))
+        candidate_frr = float(np.mean(positive < candidate))
+        difference = abs(candidate_far - candidate_frr)
+        if difference < eer_difference:
+            eer_difference = difference
+            eer = float((candidate_far + candidate_frr) / 2.0)
+            eer_threshold = float(candidate)
+    return {
+        "far": far,
+        "frr": frr,
+        "eer": eer,
+        "threshold": threshold,
+        "eer_threshold": eer_threshold,
+    }
 
 
 def compute_roc(

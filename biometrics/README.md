@@ -65,4 +65,7 @@ Le package fournit les fonctions pour calculer FAR, FRR, EER et les courbes ROC.
 
 ```bash
 python biometrics/examples/demo.py
+python scripts/download_datasets.py
+python scripts/run_experiments.py
+python biometrics/examples/real_dataset_demo.py
 ```

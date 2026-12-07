@@ -21,4 +21,7 @@ Décrire l'implémentation du visage, de l'empreinte et de leur fusion dans le p
 ```bash
 pytest -q biometrics/tests
 python biometrics/examples/demo.py
+python scripts/download_datasets.py
+python scripts/run_experiments.py
+python biometrics/examples/real_dataset_demo.py
 ```
