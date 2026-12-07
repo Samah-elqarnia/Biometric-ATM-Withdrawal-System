@@ -1,87 +1,94 @@
-# Package biométrique
+# Package biométrique — démonstrateur, données synthétiques uniquement
 
-## Fonctions publiques
+Le package fournit au backend un **contrat stable**, pas une authentification
+biométrique validée sur des personnes. Le code actuel crée des empreintes
+numériques de textures ; une image texturée sans visage peut être acceptée.
+Ne pas enrôler de sujet réel avant d'avoir intégré un détecteur/aligneur de
+visage, un véritable modèle d'embedding, un extracteur d'empreinte éprouvé,
+une évaluation sur captures appariées et les protections de l'étudiant 3.
+
+## API publique (appelée exclusivement par le backend)
 
 ```python
 extract_face_template(face_image: bytes) -> bytes
 extract_fingerprint_template(fingerprint_image: bytes) -> bytes
 verify_biometrics(
-    face_image,
-    fingerprint_image,
-    enrolled_face_template,
-    enrolled_fingerprint_template,
-) -> dict
+    face_image: bytes, fingerprint_image: bytes,
+    enrolled_face_template: bytes, enrolled_fingerprint_template: bytes,
+) -> dict  # face_score, fingerprint_score, final_score, decision
 ```
 
-## Format des gabarits
+Entrée : octets PNG/JPEG/BMP, au plus 10 Mio, dimensions entre 32 et 4096
+pixels/axe (256–2048 recommandé). Images très floues, très sombres ou
+surexposées et images vides sont rejetées. Les exceptions `BiometricError`
+portent un code (`INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`,
+`FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE`, `MODEL_ERROR`).
+**Le backend doit retenir les scores côté serveur** ; il ne renvoie que la
+décision, jamais les gabarits.
 
-Les gabarits sont des objets JSON sérialisés en UTF-8 :
+Les gabarits sont des octets JSON UTF-8 avec `type`, `model_version`
+(`face-demo-v1` ou `fingerprint-demo-v1`) et `embedding` (1024 nombres finis).
+Ils ne contiennent aucune image, mais restent des données biométriques
+potentiellement sensibles : le backend doit les chiffrer avant stockage.
+Une version incompatible ou un vecteur malformé est rejeté.
 
-- `type`
-- `model_version`
-- `embedding`
+## Modèle et décision
 
-Ils ne contiennent pas l'image source. Ce format est une représentation de démonstration.
+- Visage **démo** : image normalisée 128 × 128, contrôle grossier de région
+  (PAS de détection/alignement facial réel), vecteur pixel 32 × 32.
+- Empreinte **démo** : normalisation en niveaux de gris, contrôle de qualité
+  simple, 256 blocs de 8 × 8 avec quatre statistiques locales. Pas
+  d'extraction de minuties ni d'amélioration des crêtes certifiée.
+- Scores cosinus ramenés dans [0, 1] ; `final = w × face + (1-w) × fingerprint`.
+  `w=0.5` choisi parmi 0.1..0.9 sur la validation synthétique.
+- Décision : `face ≥ 0.7879` **et** `fingerprint ≥ 0.9784` **et**
+  `final ≥ 0.8657`. Ces **seuils démo** viennent d'un jeu synthétique ;
+  ils ne prouvent aucun niveau de sûreté sur des personnes.
 
-## Modèle utilisé
-
-La version actuelle utilise des vecteurs déterministes dérivés des pixels :
-
-- Visage : matrice normalisée de 32 × 32 pixels.
-- Empreinte : statistiques locales normalisées sur 256 blocs de 8 × 8.
-
-Cette approche permet un prototype reproductible sans téléchargement de modèle. Elle ne constitue pas une reconnaissance biométrique de production. Pour un déploiement réel, le module peut être remplacé par ArcFace, FaceNet ou un extracteur certifié sans modifier les contrats publics.
-
-## Scores
-
-Tous les scores sont compris entre 0 et 1 :
-
-```text
-score final = 0.50 × score visage + 0.50 × score empreinte
-```
-
-La décision exige simultanément :
-
-- `face_score >= 0.645`
-- `fingerprint_score >= 0.965`
-- `final_score >= 0.775`
-
-Ces seuils (et le poids w = 0.50) ont été choisis sur la moitié validation du jeu de démonstration, puis évalués sur la moitié test (séparation par identité). Détails et résultats : `evaluation/results/metrics.json`. Le seuil d'empreinte est élevé car les descripteurs de démonstration concentrent les scores dans [0.9, 1] ; il sera à recalibrer avec un extracteur de production.
-
-## Erreurs
-
-- `INVALID_IMAGE`
-- `LOW_IMAGE_QUALITY`
-- `FACE_NOT_DETECTED`
-- `FINGERPRINT_UNREADABLE`
-- `INVALID_TEMPLATE`
-- `MODEL_ERROR`
-
-## Évaluation
-
-Le protocole complet s'exécute avec :
+## Évaluation reproductible
 
 ```bash
+python -m pytest -q biometrics/tests
+python -m biometrics.examples.demo
 python -m biometrics.evaluation.experiments
 ```
 
-Il génère un jeu synthétique documenté (40 identités simulées appariées visage + empreinte, 3 captures par identité, séparation validation/test par identité), choisit les seuils sur la validation (minimisation de |FAR − FRR|) et écrit dans `evaluation/results/` :
+Le dernier appel génère **uniquement** des textures synthétiques appariées
+(40 identités fictives, 20 validation et 20 test, 3 captures/identité,
+40 essais positifs et 300 négatifs par split). Il choisit w et les trois
+seuils sur la validation puis produit `evaluation/results/metrics.json` et
+les ROC au format JSON **et SVG** sans images sources.
+FAR/FRR mesurent la décision réelle à trois seuils ; EER est calculé au
+croisement FAR=FRR de la ROC du jeu test, pas au seuil d'exploitation. La
+ROC fusion garde les seuils des deux modalités fixes.
 
-- `metrics.json` : FAR, FRR et EER sur le test pour le visage, l'empreinte et la fusion ;
-- `roc_face.json`, `roc_fingerprint.json`, `roc_fusion.json` : courbes ROC (données JSON, sans images).
+Sur ce seul jeu synthétique, l'exécution versionnée donne 0/300 essais
+imposteurs acceptés et 0/40 essais authentiques refusés au seuil choisi
+(FAR=FRR=EER=0 pour chaque modalité et la décision complète). **Cela ne
+permet aucune conclusion sur les faux acceptés/rejetés chez des humains.**
 
-Résultats sur le jeu de test (décembre 2026, jeu synthétique) :
-
-| Modalité | Seuil | FAR | FRR | EER |
-|---|---|---|---|---|
-| Visage | 0.645 | 0.0100 | 0.0000 | 0.0050 |
-| Empreinte | 0.965 | 0.0000 | 0.0000 | 0.0000 |
-| Fusion | 0.775 | 0.0267 | 0.0000 | 0.0133 |
-
-Ces chiffres valident le protocole sur un jeu synthétique ; ils ne constituent pas une performance de production. La vivacité (photo, vidéo, faux doigt) n'est pas évaluée.
-
-## Démonstration
+Pour évaluer des images réelles *uniquement si elles sont consenties,
+appariées et gardées hors Git* :
 
 ```bash
-python -m biometrics.examples.demo
+python -m biometrics.evaluation.experiments \
+  --manifest datasets/pairs.csv \
+  --provenance datasets/provenance.json \
+  --output-dir data/real-evaluation
 ```
+
+Une ligne du CSV par comparaison positive avec colonnes
+`identity_id,split,face_enrollment,fingerprint_enrollment,face_probe,fingerprint_probe`.
+Chaque identité apparaît dans **un seul** split (`validation`/`test`) et
+fournit les deux modalités de **la même personne**. Les chemins relatifs
+restent sous le dossier du CSV. `provenance.json` doit fournir
+`{"origin":"...","license":"...","consent":true}` : `true` atteste que
+le consentement est documenté hors dépôt (le logiciel ne peut pas vérifier
+la preuve lui-même). Aucun nom ou détail personnel dans les métadonnées.
+Deux identités au moins par split. L'outil lit les images en
+mémoire et écrit uniquement des **résultats agrégés** dans `data/` (ignoré
+par Git). Aucun jeu humain, licence ni preuve de consentement n'est fourni
+dans le dépôt : ne pas présenter la démo synthétique comme leur substitut.
+
+Limitations supplémentaires : pas de preuve de vivacité (photo/vidéo/faux
+doigt), pas d'étude des biais et pas de métrique de performance humaine.

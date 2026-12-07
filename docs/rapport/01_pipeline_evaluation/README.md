@@ -1,63 +1,84 @@
-# Pipeline biométrique et évaluation
+# Pipeline biométrique et évaluation — état de la livraison
 
-## Objectif
+## Contrat et architecture
 
-Décrire l'implémentation du visage, de l'empreinte et de leur fusion dans le prototype académique, et présenter les résultats du protocole d'évaluation.
+`biometrics.api` fournit extraction de deux gabarits (octets) et vérification
+1:1 (scores + décision) sans dépendance au backend. Le backend ne conserve
+pas les images, et **ne renvoie pas les scores** au navigateur. Les gabarits
+ne contiennent pas les images mais nécessitent du chiffrement en base
+(AES-256-GCM à intégrer par l'étudiant 3, chiffrement provisoire *test-only*).
+La fusion est `Sfinal = w × Svisage + (1 − w) × Sempreinte` ; décision
+`Svisage ≥ Tv ET Sempreinte ≥ Te ET Sfinal ≥ Tf`. Une modalité échouée ne
+peut donc pas être compensée par l'autre ni par le TOTP.
 
-## Implémentation
+## Prétraitements / modèles (ce qui existe réellement)
 
-- **Visage** : décodage et contrôle du format, normalisation (128 × 128, niveaux de gris), contrôle de la région du visage, embedding de 1024 dimensions (échantillonnage 32 × 32), comparaison par similarité cosinus ramenée dans [0, 1].
-- **Empreinte** : niveaux de gris, contraste, réduction du bruit, amélioration des crêtes (prétraitement normalisé), contrôle de qualité (rejet si inexploitable), vecteur de 1024 dimensions (statistiques locales sur 256 blocs de 8 × 8), comparaison cosinus.
-- **Fusion** : `S_final = 0.50 × S_visage + 0.50 × S_empreinte`, décision à trois seuils (`S_visage ≥ Tv` **et** `S_empreinte ≥ Te` **et** `S_final ≥ Tf`).
-- **Modèle** : `demo-v1`, descripteurs déterministes dérivés des pixels (prototype reproductible sans téléchargement de modèle). Remplaçable par ArcFace ou FaceNet sans changer les contrats publics.
-
-## Jeu de données
-
-Aucune donnée biométrique réelle n'est utilisée. Le protocole s'exécute sur un **jeu synthétique documenté** :
-
-- 40 identités simulées, chacune produisant ses **deux modalités appariées** (visage + empreinte) : aucune association artificielle entre bases sans correspondance ;
-- structure de base propre à chaque identité (grattage sinusoïdal + blobs gaussiens) avec un bruit propre par capture ;
-- 3 captures par identité (1 enrôlement + 2 probes), 2 essais positifs par identité ;
-- 300 essais négatifs tirés par split (graine fixe 2026, protocole reproductible) ;
-- **séparation validation / test par identité** : 20 identités de validation, 20 de test, sans chevauchement.
-
-## Choix des seuils
-
-w, Tv, Te et Tf sont choisis sur la validation (minimisation de |FAR − FRR| sur la grille [0, 1]), puis évalués sur le test :
-
-| Paramètre | Valeur retenue | Valeur initiale |
+| Volet | Implémentation démo | Travail encore nécessaire |
 |---|---|---|
-| w (poids de fusion) | 0.50 | 0.50 |
-| Tv (visage) | 0.645 | 0.75 |
-| Te (empreinte) | 0.965 | 0.75 |
-| Tf (fusion) | 0.775 | 0.75 |
+| Visage | Décodage JPEG/PNG/BMP, EXIF, niveaux de gris, taille 128 × 128, normalisation, rejet contraste/exposition/flou extrêmes, descripteur pixel 32 × 32, score cosinus | Détecteur réel de zéro/plusieurs visages, recadrage/alignement, embedding de modèle tel qu'ArcFace/FaceNet, validation sur humains |
+| Empreinte | Niveaux de gris, normalisation, contrôle de contraste et gradients, 256 blocs de 8 × 8 × 4 statistiques, score cosinus | Réduction du bruit/amélioration des crêtes validée, extracteur de minuties ou descripteur éprouvé, validation sur captures |
+| Fusion | w réglé sur validation, trois seuils, tests de refus de chaque modalité | Seuils dérivés de captures consenties/appairées, évaluation de la vivacité et des biais |
 
-## Résultats (jeu de test, décembre 2026)
+Le pseudo-détecteur de `face/detection.py` ne prouve **pas** la présence d'un
+visage : une texture structurée peut être traitée. Pas de téléchargement de
+modèle ni de jeu humain à documenter, puisque aucun n'est intégré.
 
-| Modalité | Seuil | FAR | FRR | EER |
-|---|---|---|---|---|
-| Visage seul | 0.645 | 0.0100 | 0.0000 | 0.0050 |
-| Empreinte seule | 0.965 | 0.0000 | 0.0000 | 0.0000 |
-| Fusion | 0.775 | 0.0267 | 0.0000 | 0.0133 |
+## Protocole exécuté (preuve limitée au logiciel)
 
-Les courbes ROC (données JSON, sans images) sont versionnées dans `biometrics/evaluation/results/` : `roc_face.json`, `roc_fingerprint.json`, `roc_fusion.json`. Le détail complet figure dans `biometrics/evaluation/results/metrics.json`.
+Source et licence : textures synthétiques déterministes générées par ce
+dépôt, aucune donnée personnelle, consentement humain sans objet. Une même
+identité fictive fournit les deux modalités (pas de croisement artificiel
+entre bases incompatibles). 40 identités fictives : 20 validation / 20 test
+**sans chevauchement**, trois captures chacune (une enrôlée + deux probes).
+Même paire enrôlement/probe pour le visage, l'empreinte et la fusion : par
+split, 40 essais authentiques et 300 essais imposteurs (graine fixe 2026).
 
-## Tests
+La validation sélectionne Tv/Te en minimisant FAR+FRR sur chaque modalité,
+puis compare w=0.1…0.9 et Tf en minimisant FAR+FRR de la **décision à
+trois seuils**. Les seuils retenus sur ce jeu synthétique uniquement :
+**w=0.5, Tv=0.7879, Te=0.9784, Tf=0.8657**. La décision de l'API emploie
+ces mêmes valeurs dans `biometrics/config.py`.
 
-Scénarios couverts par `biometrics/tests/` (14 tests) : image inexploitable, image vide/monotone (qualité insuffisante), taille d'embedding, score élevé pour une même capture, normalisation, fusion pondérée, acceptation à trois seuils, refus d'une modalité faible malgré une fusion suffisante (avec les seuils initiaux et avec les seuils calibrés).
+| Test synthétique | FAR | FRR | EER* |
+|---|---:|---:|---:|
+| Visage seul | 0/300 (0) | 0/40 (0) | 0 |
+| Empreinte seule | 0/300 (0) | 0/40 (0) | 0 |
+| Fusion avec les deux gardes | 0/300 (0) | 0/40 (0) | 0 |
 
-## Limites
+* EER est le croisement interpolé FAR=FRR sur la courbe ROC du test,
+**indépendant** du seuil opérationnel. Pour la fusion, ROC contrainte
+obtenue en faisant varier Tf en gardant Tv/Te fixes ; si les courbes ne
+se croisent pas, la valeur est `null`, jamais une moyenne arbitraire.
 
-- Les résultats proviennent d'un **jeu synthétique** : ils valident le protocole et la chaîne complète, pas la performance d'un modèle de production.
-- Le seuil d'empreinte (0.965) est élevé : les descripteurs de démonstration concentrent les scores dans [0.9, 1]. Il sera à recalibrer avec un extracteur certifié.
-- **Pas d'évaluation de vivacité** (photo, vidéo, faux doigt) ni d'analyse des biais.
-- EER calculé comme (FAR + FRR) / 2 au seuil retenu (cf. `evaluation/metrics.py`).
-- Un vrai déploiement exigera un jeu apparié, consenti et documenté (origine, licence, nombre d'essais).
+`biometrics/evaluation/results/metrics.json` expose la provenance, le nombre
+d'essais, les seuils et les métriques. Les courbes tracées sont en
+`roc_{face,fingerprint,fusion}.svg` et les points en JSON (aucune image
+biométrique). Cette validation **ne prouve aucun FAR/FRR/EER humain** :
+elle démontre seulement que le code et les mesures utilisent les mêmes
+essais et la même règle de décision. Avec 40 essais positifs et 300
+négatifs synthétiques, 0 erreur observée n'est pas une garantie de sûreté.
 
-## Commandes
+## Tests / risques résiduels
+
+`python -m pytest -q biometrics/tests` couvre 24 cas : formats rejetés,
+limite 10 Mio, image invalide/vide, flou, éclairage, gabarit/version
+corrompus, normalisation, qualité d'empreinte, seuils, trois gardes,
+FAR/FRR/EER, ROC contrainte et séparation par identité. Le bruit sur
+l'empreinte est testé ici ; les faux visage/empreinte via deux identités
+fictives sont testés dans les tests HTTP du backend (`backend/app/tests/`).
+
+**Blocage avant toute donnée réelle** : recueillir un jeu visage+empreinte
+apparié et consenti, documenter origine/licence/consentement, remplacer le
+pseudo-détecteur et les extracteurs, recalibrer sur une validation distincte
+des identités test, analyser présentation frauduleuse et biais. Le loader
+`--manifest` accepte ces données depuis `datasets/` ignoré par Git ; aucune
+image/clé ni résultat nominatif ne doit être versionné. L'ensemble du
+backend reste *fail-closed* sans authentification/encryption réelle.
+
+## Reproduire
 
 ```bash
-python -m pytest -q biometrics/tests
+python -m pytest -q biometrics/tests backend/app/tests
 python -m biometrics.examples.demo
-python -m biometrics.evaluation.experiments   # régénère metrics.json et les courbes ROC
+python -m biometrics.evaluation.experiments
 ```
