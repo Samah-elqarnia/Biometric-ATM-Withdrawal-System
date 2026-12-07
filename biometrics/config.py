@@ -1,6 +1,9 @@
-FACE_THRESHOLD = 0.75
-FINGERPRINT_THRESHOLD = 0.75
-FUSION_THRESHOLD = 0.75
+# Seuils calibrés sur la moitié validation du jeu synthétique de démonstration
+# (protocole : python -m biometrics.evaluation.experiments, décembre 2026).
+# Valeurs initiales : 0.75 / 0.75 / 0.75. Détails : evaluation/results/metrics.json.
+FACE_THRESHOLD = 0.645
+FINGERPRINT_THRESHOLD = 0.965
+FUSION_THRESHOLD = 0.775
 FUSION_WEIGHT = 0.50
 
 MODEL_VERSION = "demo-v1"

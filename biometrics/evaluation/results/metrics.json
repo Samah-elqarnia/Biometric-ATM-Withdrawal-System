@@ -1,13 +1,59 @@
 {
-  "status": "not_yet_executed",
-  "note": "Aucune valeur n'est publiée avant une expérimentation avec des données documentées.",
-  "face": null,
-  "fingerprint": null,
-  "fusion": null,
-  "thresholds": {
+  "status": "executed",
+  "executed_at": "2026-12-07T14:45:24+00:00",
+  "model_version": "demo-v1",
+  "dataset": {
+    "type": "synthetic-demo",
+    "note": "Jeu synthétique de démonstration : identités simulées avec structure de base propre et bruit par capture. Visage et empreinte d'une même identité sont appariés par construction. Aucune donnée biométrique réelle.",
+    "identities": 40,
+    "validation_identities": 20,
+    "test_identities": 20,
+    "captures_per_identity": 3,
+    "negative_samples_per_split": 300,
+    "negative_sampling_seed": 2026,
+    "split": "par identité, sans chevauchement"
+  },
+  "threshold_selection": {
+    "method": "minimisation de |FAR - FRR| sur la grille [0, 1]",
+    "split": "validation",
+    "weight": 0.5,
+    "face": 0.645,
+    "fingerprint": 0.965,
+    "fusion": 0.775
+  },
+  "test_results": {
+    "face": {
+      "far": 0.01,
+      "frr": 0.0,
+      "eer": 0.005,
+      "threshold": 0.645
+    },
+    "fingerprint": {
+      "far": 0.0,
+      "frr": 0.0,
+      "eer": 0.0,
+      "threshold": 0.965
+    },
+    "fusion": {
+      "far": 0.02666666666666667,
+      "frr": 0.0,
+      "eer": 0.013333333333333334,
+      "threshold": 0.775
+    }
+  },
+  "roc_files": [
+    "results/roc_face.json",
+    "results/roc_fingerprint.json",
+    "results/roc_fusion.json"
+  ],
+  "limitations": [
+    "Résultats issus d'un jeu synthétique : ils valident le protocole, pas la performance d'un modèle de production.",
+    "Pas d'évaluation de vivacité (photo, vidéo, faux doigt).",
+    "EER calculé comme (FAR + FRR) / 2 au seuil retenu, cf. metrics.py."
+  ],
+  "initial_thresholds": {
     "face": 0.75,
     "fingerprint": 0.75,
-    "fusion": 0.75,
-    "weight": 0.5
+    "fusion": 0.75
   }
 }
