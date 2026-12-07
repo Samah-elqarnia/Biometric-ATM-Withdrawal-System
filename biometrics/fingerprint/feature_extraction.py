@@ -1,0 +1,47 @@
+import json
+
+import numpy as np
+
+from biometrics.config import FINGERPRINT_TEMPLATE_VERSION
+from biometrics.errors import InvalidTemplateError
+from .preprocessing import preprocess_fingerprint
+from .quality import assess_fingerprint_quality
+
+
+def extract_fingerprint_embedding(fingerprint_image: bytes) -> np.ndarray:
+    image = preprocess_fingerprint(fingerprint_image)
+    assess_fingerprint_quality(image)
+    features = []
+    for row in range(0, 128, 8):
+        for column in range(0, 128, 8):
+            block = image[row: row + 8, column: column + 8]
+            features.extend([
+                float(block.mean()),
+                float(block.std()),
+                float(np.abs(np.diff(block, axis=0)).mean()),
+                float(np.abs(np.diff(block, axis=1)).mean()),
+            ])
+    return np.asarray(features, dtype=np.float32)
+
+
+def serialize_fingerprint_template(fingerprint_image: bytes) -> bytes:
+    embedding = extract_fingerprint_embedding(fingerprint_image)
+    payload = {
+        "type": "fingerprint",
+        "model_version": FINGERPRINT_TEMPLATE_VERSION,
+        "embedding": embedding.tolist(),
+    }
+    return json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+
+def deserialize_fingerprint_template(template: bytes) -> np.ndarray:
+    try:
+        payload = json.loads(bytes(template).decode("utf-8"))
+    except Exception as exc:
+        raise InvalidTemplateError("Invalid fingerprint template") from exc
+    if payload.get("type") != "fingerprint" or "embedding" not in payload:
+        raise InvalidTemplateError("Invalid fingerprint template structure")
+    embedding = np.asarray(payload["embedding"], dtype=np.float32)
+    if embedding.ndim != 1 or embedding.size != 1024:
+        raise InvalidTemplateError("Invalid fingerprint embedding")
+    return embedding

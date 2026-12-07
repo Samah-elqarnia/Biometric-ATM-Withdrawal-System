@@ -1,0 +1,13 @@
+{
+  "status": "not_yet_executed",
+  "note": "Aucune valeur n'est publiée avant une expérimentation avec des données documentées.",
+  "face": null,
+  "fingerprint": null,
+  "fusion": null,
+  "thresholds": {
+    "face": 0.75,
+    "fingerprint": 0.75,
+    "fusion": 0.75,
+    "weight": 0.5
+  }
+}
