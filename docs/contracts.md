@@ -2,11 +2,15 @@
 
 ## Images
 
-- Entrée : `bytes` contenant une image décodée par Pillow.
+- Entrée : octets du fichier image (`bytes`) ; décodage en mémoire par Pillow.
 - Formats acceptés : JPEG, PNG ou BMP.
-- Taille maximale proposée : 10 Mo.
-- Dimensions recommandées : 256 à 2048 pixels.
-- Une image trop petite, illisible ou noire est rejetée.
+- Taille maximale appliquée : 10 Mio par image (backend : HTTP 413 ; package :
+  `INVALID_IMAGE`).
+- Dimensions recommandées : 256 à 2048 pixels ; limites techniques du package :
+  minimum 32 pixels et maximum 4096 pixels sur chaque axe.
+- Une image trop petite, illisible, surexposée, sous-exposée ou très floue est rejetée.
+- **Important** : le détecteur de visage et les extracteurs restent des
+  *démonstrateurs*, pas des algorithmes d'identification biométrique réelle.
 
 ## Gabarits
 
@@ -14,6 +18,10 @@
 - `extract_fingerprint_template` retourne un JSON sérialisé en UTF-8.
 - Les gabarits ne contiennent aucune image source.
 - Les champs incluent une version de modèle et un vecteur numérique.
+- Le package rejette une version incompatible ou un vecteur invalide/non fini.
+- Le backend conserve uniquement les gabarits fournis au `TemplateCipher`.
+  L'implémentation provisoire n'est autorisée qu'avec des images synthétiques
+  et doit être remplacée par AES-256-GCM avant toute donnée humaine.
 
 ## Scores
 
@@ -25,7 +33,8 @@ Tous les scores sont normalisés dans `[0, 1]` :
 
 ## Décision
 
-Une vérification est acceptée uniquement si :
+Une vérification est acceptée uniquement si (seuils *démo* actuels
+`Tv=0.7879`, `Te=0.9784`, `Tf=0.8657`, `w=0.5`) :
 
 ```text
 face_score >= Tv
@@ -45,3 +54,5 @@ final_score >= Tf
 ## Répartition
 
 Le backend doit appeler uniquement les fonctions publiques de `biometrics.api`.
+Les scores ne sont pas renvoyés au navigateur. Cette API retourne les scores
+en interne ; le backend ne retourne que la décision et `totp_required`.

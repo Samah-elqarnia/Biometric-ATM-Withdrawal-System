@@ -1,9 +1,87 @@
 {
-  "status": "executed",
-  "thresholds": {
-    "face": 0.75,
-    "fingerprint": 0.75,
-    "fusion": 0.75,
+  "status": "synthetic_demonstration",
+  "executed_at": "2026-12-07T15:19:00+00:00",
+  "model_version": "demo-v1",
+  "dataset": {
+    "type": "synthetic-demo",
+    "origin": "deterministic generated textures; NOT human faces or fingerprints",
+    "license": "original generated data, no external data source",
+    "consent": "not applicable (no human subjects)",
+    "identities": {
+      "validation": 20,
+      "test": 20
+    },
+    "validation_trials": {
+      "genuine": 40,
+      "impostor": 300
+    },
+    "test_trials": {
+      "genuine": 40,
+      "impostor": 300
+    },
+    "negative_sampling_seed": 2026,
+    "split": "disjoint identities, paired face/fingerprint on each trial"
+  },
+  "threshold_selection": {
+    "split": "validation",
+    "objective": "minimize FAR + FRR of the AND decision",
+    "weights_evaluated": [
+      0.1,
+      0.2,
+      0.3,
+      0.4,
+      0.5,
+      0.6,
+      0.7,
+      0.8,
+      0.9
+    ],
+    "weight": 0.5,
+    "face": 0.7879,
+    "fingerprint": 0.9784,
+    "fusion": 0.8657
+  },
+  "test_results": {
+    "face": {
+      "far": 0.0,
+      "frr": 0.0,
+      "eer": 0.0,
+      "threshold": 0.7879
+    },
+    "fingerprint": {
+      "far": 0.0,
+      "frr": 0.0,
+      "eer": 0.0,
+      "threshold": 0.9784
+    },
+    "fusion": {
+      "far": 0.0,
+      "frr": 0.0,
+      "eer": 0.0,
+      "threshold": 0.8657,
+      "face_threshold": 0.7879,
+      "fingerprint_threshold": 0.9784
+    }
+  },
+  "eer_definition": "FAR == FRR crossing of the full test ROC, linearly interpolated; null if the gated ROC never crosses. Independent of operating threshold.",
+  "fusion_roc_definition": "Sweep final threshold with validation-selected face/fingerprint gates fixed.",
+  "roc_files": [
+    "roc_face.json",
+    "roc_face.svg",
+    "roc_fingerprint.json",
+    "roc_fingerprint.svg",
+    "roc_fusion.json",
+    "roc_fusion.svg"
+  ],
+  "limitations": [
+    "Synthetic textures cannot establish accuracy on real people.",
+    "Demo-v1 uses pixel descriptors, not face detection, ArcFace or minutiae.",
+    "No liveness protection (photo/video/fake finger) or population bias study."
+  ],
+  "configured_demo_thresholds_at_run": {
+    "face": 0.7879,
+    "fingerprint": 0.9784,
+    "fusion": 0.8657,
     "weight": 0.5
   },
   "face": {

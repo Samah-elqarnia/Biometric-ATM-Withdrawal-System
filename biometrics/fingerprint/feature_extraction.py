@@ -39,9 +39,14 @@ def deserialize_fingerprint_template(template: bytes) -> np.ndarray:
         payload = json.loads(bytes(template).decode("utf-8"))
     except Exception as exc:
         raise InvalidTemplateError("Invalid fingerprint template") from exc
-    if payload.get("type") != "fingerprint" or "embedding" not in payload:
+    if not isinstance(payload, dict) or payload.get("type") != "fingerprint" or (
+        payload.get("model_version") != FINGERPRINT_TEMPLATE_VERSION
+    ) or "embedding" not in payload:
         raise InvalidTemplateError("Invalid fingerprint template structure")
-    embedding = np.asarray(payload["embedding"], dtype=np.float32)
-    if embedding.ndim != 1 or embedding.size != 1024:
+    try:
+        embedding = np.asarray(payload["embedding"], dtype=np.float32)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise InvalidTemplateError("Invalid fingerprint embedding") from exc
+    if embedding.ndim != 1 or embedding.size != 1024 or not np.isfinite(embedding).all():
         raise InvalidTemplateError("Invalid fingerprint embedding")
     return embedding
