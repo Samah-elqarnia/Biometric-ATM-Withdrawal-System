@@ -42,11 +42,11 @@ score final = 0.50 × score visage + 0.50 × score empreinte
 
 La décision exige simultanément :
 
-- `face_score >= 0.75`
-- `fingerprint_score >= 0.75`
-- `final_score >= 0.75`
+- `face_score >= 0.645`
+- `fingerprint_score >= 0.965`
+- `final_score >= 0.775`
 
-Ces valeurs sont initiales. Elles doivent être recalibrées sur un jeu de validation séparé, puis évaluées sur un jeu de test indépendant.
+Ces seuils (et le poids w = 0.50) ont été choisis sur la moitié validation du jeu de démonstration, puis évalués sur la moitié test (séparation par identité). Détails et résultats : `evaluation/results/metrics.json`. Le seuil d'empreinte est élevé car les descripteurs de démonstration concentrent les scores dans [0.9, 1] ; il sera à recalibrer avec un extracteur de production.
 
 ## Erreurs
 
@@ -59,10 +59,29 @@ Ces valeurs sont initiales. Elles doivent être recalibrées sur un jeu de valid
 
 ## Évaluation
 
-Le package fournit les fonctions pour calculer FAR, FRR, EER et les courbes ROC. Aucun pourcentage n'est considéré comme acquis avant exécution sur un jeu documenté.
+Le protocole complet s'exécute avec :
+
+```bash
+python -m biometrics.evaluation.experiments
+```
+
+Il génère un jeu synthétique documenté (40 identités simulées appariées visage + empreinte, 3 captures par identité, séparation validation/test par identité), choisit les seuils sur la validation (minimisation de |FAR − FRR|) et écrit dans `evaluation/results/` :
+
+- `metrics.json` : FAR, FRR et EER sur le test pour le visage, l'empreinte et la fusion ;
+- `roc_face.json`, `roc_fingerprint.json`, `roc_fusion.json` : courbes ROC (données JSON, sans images).
+
+Résultats sur le jeu de test (décembre 2026, jeu synthétique) :
+
+| Modalité | Seuil | FAR | FRR | EER |
+|---|---|---|---|---|
+| Visage | 0.645 | 0.0100 | 0.0000 | 0.0050 |
+| Empreinte | 0.965 | 0.0000 | 0.0000 | 0.0000 |
+| Fusion | 0.775 | 0.0267 | 0.0000 | 0.0133 |
+
+Ces chiffres valident le protocole sur un jeu synthétique ; ils ne constituent pas une performance de production. La vivacité (photo, vidéo, faux doigt) n'est pas évaluée.
 
 ## Démonstration
 
 ```bash
-python biometrics/examples/demo.py
+python -m biometrics.examples.demo
 ```
