@@ -78,7 +78,9 @@ backend reste *fail-closed* sans authentification/encryption réelle.
 ## Reproduire
 
 ```bash
-python -m pytest -q biometrics/tests backend/app/tests
-python -m biometrics.examples.demo
-python -m biometrics.evaluation.experiments
+pytest -q biometrics/tests
+python biometrics/examples/demo.py
+python scripts/download_datasets.py
+python scripts/run_experiments.py
+python biometrics/examples/real_dataset_demo.py
 ```

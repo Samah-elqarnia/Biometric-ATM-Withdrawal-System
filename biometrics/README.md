@@ -71,10 +71,10 @@ Pour évaluer des images réelles *uniquement si elles sont consenties,
 appariées et gardées hors Git* :
 
 ```bash
-python -m biometrics.evaluation.experiments \
-  --manifest datasets/pairs.csv \
-  --provenance datasets/provenance.json \
-  --output-dir data/real-evaluation
+python biometrics/examples/demo.py
+python scripts/download_datasets.py
+python scripts/run_experiments.py
+python biometrics/examples/real_dataset_demo.py
 ```
 
 Une ligne du CSV par comparaison positive avec colonnes
