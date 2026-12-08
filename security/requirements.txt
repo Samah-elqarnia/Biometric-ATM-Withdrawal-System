@@ -1,0 +1,4 @@
+cryptography>=42,<52
+PyJWT>=2.8,<3
+argon2-cffi>=23.1,<26
+bcrypt>=4,<5

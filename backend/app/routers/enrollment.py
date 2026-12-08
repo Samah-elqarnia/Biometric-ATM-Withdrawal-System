@@ -29,9 +29,9 @@ async def enroll_client(
     actor: Actor = Depends(require_agent),
     cipher: TemplateCipher = Depends(get_cipher),
 ) -> EnrollmentOut:
-    client = enroll(
+    client, totp_uri = enroll(
         db, first_name, last_name, cnie, phone, email, consent,
         await read_image(face_image), await read_image(fingerprint_image),
-        cipher,
+        cipher, actor_id=actor.id,
     )
-    return EnrollmentOut(client_id=client.id)
+    return EnrollmentOut(client_id=client.id, totp_uri=totp_uri)

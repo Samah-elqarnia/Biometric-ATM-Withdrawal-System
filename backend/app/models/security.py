@@ -53,6 +53,8 @@ class AuthSession(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(14, 2))
     status: Mapped[str] = mapped_column(String(20), default="verified")
     totp_required: Mapped[bool] = mapped_column(default=False)
+    # Set only by /auth/totp/verify, never by the withdrawal request itself.
+    totp_verified: Mapped[bool] = mapped_column(default=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -69,6 +71,8 @@ class TotpSecret(Base):
 class AuditEvent(Base):
     __tablename__ = "audit_events"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    # Monotonic append order; the HMAC chain is verified in this order.
+    sequence: Mapped[int] = mapped_column(Integer, default=0, index=True)
     event_type: Mapped[str] = mapped_column(String(50))
     actor_id: Mapped[str | None] = mapped_column(String(36))
     subject_id: Mapped[str | None] = mapped_column(String(36))

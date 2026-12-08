@@ -1,12 +1,51 @@
-"""Fail-closed hooks to be replaced by Student 3's JWT/RBAC and ATM mTLS/signatures.
+"""Authentication and authorization boundary for every staff/ATM route.
 
-No HTTP request can claim its own role or ATM identity using a header or form field.
-Tests replace the dependencies with trusted simulated actors.
+Three sources of identity are accepted, and only these:
+
+* staff: a short-lived JWT in ``Authorization: Bearer`` (issued by
+  ``POST /auth/login``), re-checked against the ``users`` row so a suspended
+  account loses access immediately;
+* ATM: HMAC-signed headers ``X-ATM-ID``, ``X-ATM-Timestamp``, ``X-ATM-Nonce``
+  and ``X-ATM-Signature``, with clock skew and single-use nonce checks;
+* supervisor: a separate approval token in ``X-Supervisor-Approval`` whose
+  ``operation_digest`` claim binds it to one operation.
+
+No role, ATM id or approval is ever read from a body field or a plain header.
+Tests may replace these dependencies with trusted simulated actors.
 """
 
+from __future__ import annotations
+
+import hmac
 from dataclasses import dataclass
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, Header, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.orm import Session
+
+from backend.app.database.connection import get_db
+from backend.app.models import AtmDevice, User
+from security.anti_replay.nonce_manager import ATM_NONCES
+from security.authentication.atm_auth import (
+    ATM_ID_HEADER,
+    ATM_NONCE_HEADER,
+    ATM_SIGNATURE_HEADER,
+    ATM_TIMESTAMP_HEADER,
+    verify_request,
+)
+from security.authentication.authentication import read_approval
+from security.authentication.jwt_handler import decode_token
+from security.config import atm_secrets
+from security.errors import SecurityError
+from security.transaction_security.transaction_integrity import (
+    transaction_digest,
+    verify_digest,
+)
+
+SUPERVISOR_APPROVAL_HEADER = "X-Supervisor-Approval"
+TRANSACTION_SIGNATURE_HEADER = "X-Transaction-Signature"
+
+_bearer = HTTPBearer(auto_error=False)
 
 
 @dataclass(frozen=True)
@@ -15,32 +54,148 @@ class Actor:
     role: str
 
 
-def get_actor() -> Actor:
-    raise HTTPException(503, "Staff authentication is not integrated")
+@dataclass(frozen=True)
+class SupervisorApproval:
+    """A verified approval, useless unless its digest matches the operation."""
+
+    id: str
+    role: str
+    operation_digest: str
 
 
-def get_atm() -> str:
-    raise HTTPException(503, "ATM authentication is not integrated")
+def http_error(exc: SecurityError, *, authenticate: bool = False) -> HTTPException:
+    headers = {"WWW-Authenticate": "Bearer"} if authenticate else None
+    return HTTPException(exc.status_code, exc.as_detail(), headers=headers)
+
+
+def _unauthorized(message: str) -> HTTPException:
+    return HTTPException(
+        401, {"code": "authentication_failed", "message": message},
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _forbidden(message: str) -> HTTPException:
+    return HTTPException(403, {"code": "authorization_failed", "message": message})
+
+
+def get_actor(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+    db: Session = Depends(get_db),
+) -> Actor:
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise _unauthorized("Staff bearer token required")
+    try:
+        claims = decode_token(credentials.credentials)
+    except SecurityError as exc:
+        raise http_error(exc, authenticate=True) from exc
+    user = db.get(User, claims.subject)
+    if user is None or user.status != "active":
+        raise _unauthorized("Staff account is not active")
+    if user.role != claims.role:
+        # A role changed after the token was issued: the token must be renewed.
+        raise _unauthorized("Token role no longer matches the account")
+    return Actor(id=user.id, role=user.role)
+
+
+def get_atm(
+    request: Request,
+    atm_id: str | None = Header(None, alias=ATM_ID_HEADER),
+    timestamp: str | None = Header(None, alias=ATM_TIMESTAMP_HEADER),
+    nonce: str | None = Header(None, alias=ATM_NONCE_HEADER),
+    signature: str | None = Header(None, alias=ATM_SIGNATURE_HEADER),
+    db: Session = Depends(get_db),
+) -> str:
+    try:
+        secrets = atm_secrets()
+    except SecurityError as exc:
+        raise http_error(exc) from exc
+    try:
+        authenticated = verify_request(
+            atm_id=atm_id or "",
+            timestamp=timestamp or "",
+            nonce=nonce or "",
+            signature=signature or "",
+            method=request.method,
+            path=request.url.path,
+            secret=secrets.get(atm_id or ""),
+            nonces=ATM_NONCES,
+        )
+    except SecurityError as exc:
+        raise http_error(exc, authenticate=True) from exc
+    device = db.get(AtmDevice, authenticated)
+    if device is None or device.status != "active":
+        raise _forbidden("ATM device is not active")
+    return authenticated
+
+
+def require_signed_transaction(
+    *,
+    atm_id: str,
+    signature: str | None,
+    client_id: str,
+    account_id: str,
+    amount: object,
+    session_id: str,
+    challenge_id: str,
+    idempotency_key: str,
+) -> None:
+    """The ATM must sign the exact withdrawal it asks the backend to execute."""
+    if not signature:
+        raise _unauthorized("Signed transaction required")
+    try:
+        secrets = atm_secrets()
+    except SecurityError as exc:
+        raise http_error(exc) from exc
+    secret = secrets.get(atm_id)
+    if secret is None:
+        raise _unauthorized("Unknown ATM device")
+    digest = transaction_digest(
+        kind="withdrawal", client_id=client_id, account_id=account_id,
+        amount=amount, idempotency_key=idempotency_key, session_id=session_id,
+        challenge_id=challenge_id, atm_id=atm_id,
+    )
+    try:
+        verify_digest(secret, digest, signature)
+    except SecurityError as exc:
+        raise http_error(exc) from exc
 
 
 def require_agent(actor: Actor = Depends(get_actor)) -> Actor:
     if actor.role not in {"agent", "supervisor"}:
-        raise HTTPException(403, "Agent role required")
+        raise _forbidden("Agent role required")
     return actor
 
 
 def require_supervisor(actor: Actor = Depends(get_actor)) -> Actor:
     if actor.role != "supervisor":
-        raise HTTPException(403, "Supervisor role required")
+        raise _forbidden("Supervisor role required")
     return actor
 
 
 def require_admin(actor: Actor = Depends(get_actor)) -> Actor:
     if actor.role != "admin":
-        raise HTTPException(403, "Admin role required")
+        raise _forbidden("Admin role required")
     return actor
 
 
-def get_supervisor_approval() -> Actor:
-    """A distinct, verified supervisor approval; no self-declared request value."""
-    raise HTTPException(503, "Two-person fallback approval is not integrated")
+def get_supervisor_approval(
+    approval: str | None = Header(None, alias=SUPERVISOR_APPROVAL_HEADER),
+) -> SupervisorApproval:
+    """A distinct supervisor approval, cryptographically bound to one operation."""
+    if not approval:
+        raise _unauthorized("Supervisor approval token required")
+    try:
+        claims = read_approval(approval)
+    except SecurityError as exc:
+        raise http_error(exc, authenticate=True) from exc
+    return SupervisorApproval(
+        id=claims.subject,
+        role=claims.role,
+        operation_digest=str(claims.claims["operation_digest"]),
+    )
+
+
+def require_matching_approval(approval: SupervisorApproval, expected_digest: str) -> None:
+    if not hmac.compare_digest(approval.operation_digest, expected_digest):
+        raise _forbidden("Supervisor approval is bound to a different operation")
