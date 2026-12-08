@@ -1,9 +1,11 @@
 """E3-2: role x route matrix over real JWTs, and no drift between routes and ROLE_PERMISSIONS."""
 
 import pytest
+from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
 
 from backend.app.main import app
+from backend.app.security_boundary import get_actor
 from backend.app.tests.test_security_flow import _atm_headers, _login, secure  # noqa: F401
 from security.authorization import Permission
 from security.authorization.roles import ROLE_PERMISSIONS, Role
@@ -32,6 +34,10 @@ NON_STAFF_ROUTES = {
     ("POST", "/auth/login"), ("POST", "/auth/challenge"), ("POST", "/verify"),
     ("POST", "/auth/totp/verify"), ("POST", "/withdrawals/authorize"),
 }
+#: The ONLY staff routes allowed without a permission (E3-6): they concern the
+#: caller's own session (who am I, log me out), so every authenticated staff role
+#: may use them. They still require a valid staff token (get_actor). Keep minimal.
+AUTHENTICATED_ONLY_ROUTES = {("GET", "/auth/me"), ("POST", "/auth/logout")}
 USERS = {
     Role.AGENT: "agent-e2e", Role.SUPERVISOR: "supervisor-e2e",
     Role.AUDITOR: "auditor-e2e", Role.ADMIN: "admin-e2e",
@@ -63,9 +69,14 @@ def _route_permissions(dependant):
     return found
 
 
-def test_every_route_asks_for_exactly_the_documented_permission():
-    """The routes and ROLE_PERMISSIONS cannot drift apart silently."""
-    expected_paths = {
+def _uses_get_actor(dependant):
+    return any(
+        dependency.call is get_actor or _uses_get_actor(dependency)
+        for dependency in dependant.dependencies
+    )
+
+
+EXPECTED_PATHS = {
         ("POST", "/enroll"): Permission.ENROLL_CLIENT,
         ("GET", "/clients"): Permission.VIEW_CLIENTS,
         ("GET", "/clients/{client_id}"): Permission.VIEW_CLIENTS,
@@ -79,26 +90,59 @@ def test_every_route_asks_for_exactly_the_documented_permission():
         ("GET", "/metrics"): Permission.VIEW_METRICS,
         ("GET", "/audit/events"): Permission.VIEW_AUDIT,
         ("GET", "/audit/integrity"): Permission.VIEW_AUDIT,
-    }
-    assert len(STAFF_ROUTES) == len(expected_paths)
-    assert {p for _, _, p, _ in STAFF_ROUTES} == set(expected_paths.values())
-    seen = {}
-    for route in _api_routes(app.routes):
+}
+
+
+def _check_no_drift(application):
+    seen, authenticated = {}, {}
+    for route in _api_routes(application.routes):
         for method in route.methods:
             seen[(method, route.path)] = _route_permissions(route.dependant)
-    for key, permission in expected_paths.items():
+            authenticated[(method, route.path)] = _uses_get_actor(route.dependant)
+    for key, permission in EXPECTED_PATHS.items():
         assert seen.pop(key) == {permission}, key
+    # The explicit exceptions: no permission, but a staff token is required.
+    for key in AUTHENTICATED_ONLY_ROUTES:
+        assert seen.pop(key) == set(), key
+        assert authenticated[key], key
     # Every other API route is public or ATM-only and asks for no staff permission.
-    assert set(seen) == NON_STAFF_ROUTES
+    assert set(seen) == NON_STAFF_ROUTES, set(seen) ^ NON_STAFF_ROUTES
     assert all(not permissions for permissions in seen.values())
+
+
+def test_every_route_asks_for_exactly_the_documented_permission():
+    """The routes and ROLE_PERMISSIONS cannot drift apart silently."""
+    assert len(STAFF_ROUTES) == len(EXPECTED_PATHS)
+    assert {p for _, _, p, _ in STAFF_ROUTES} == set(EXPECTED_PATHS.values())
+    _check_no_drift(app)
     # Each permission used by a route is held by at least one role.
-    for permission in expected_paths.values():
+    for permission in EXPECTED_PATHS.values():
         assert any(permission in held for held in ROLE_PERMISSIONS.values())
+
+
+def test_drift_check_fails_on_a_new_unguarded_route():
+    """A route added without a guard (or with only get_actor) is caught."""
+    for guard in (None, get_actor):
+        fake = FastAPI()
+        fake.router.routes.extend(app.router.routes)
+        dependencies = [] if guard is None else [Depends(guard)]
+
+        @fake.get("/clients/export", dependencies=dependencies)
+        def export():  # pragma: no cover - never called
+            return []
+
+        with pytest.raises(AssertionError):
+            _check_no_drift(fake)
+
+
+def _all_staff_routes():
+    yield from ((method, path) for method, path, _, _ in STAFF_ROUTES)
+    yield from sorted(AUTHENTICATED_ONLY_ROUTES)
 
 
 def test_without_token_every_staff_route_is_401(secure):
     http = secure["http"]
-    for method, path, _, _ in STAFF_ROUTES:
+    for method, path in _all_staff_routes():
         response = _call(http, method, path)
         assert response.status_code == 401, (method, path)
         assert response.json()["detail"]["code"] == "authentication_failed"
@@ -106,7 +150,7 @@ def test_without_token_every_staff_route_is_401(secure):
 
 def test_a_signed_atm_identity_has_no_staff_access(secure):
     http, atm = secure["http"], secure["atm"]
-    for method, path, _, _ in STAFF_ROUTES:
+    for method, path in _all_staff_routes():
         response = _call(http, method, path, _atm_headers(atm.id, method, path))
         assert response.status_code == 401, (method, path)
 
@@ -126,6 +170,10 @@ def test_role_by_route_matrix(secure, monkeypatch, role):
                 "code": "authorization_failed",
                 "message": f"Permission {permission.value!r} required",
             }
+    # E3-6: every staff role may read its own session, then log out (last: it
+    # revokes the token used above).
+    assert _call(http, "GET", "/auth/me", headers).status_code == 200
+    assert _call(http, "POST", "/auth/logout", headers).status_code == 200
 
 
 def test_auditor_and_admin_scopes(secure, monkeypatch):

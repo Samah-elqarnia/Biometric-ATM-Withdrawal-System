@@ -18,13 +18,14 @@ from __future__ import annotations
 
 import hmac
 from dataclasses import dataclass
+from datetime import datetime
 
 from fastapi import Depends, Header, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from backend.app.database.connection import get_db
-from backend.app.models import AtmDevice, User
+from backend.app.models import AtmDevice, RevokedToken, User
 from security.anti_replay.nonce_manager import ATM_NONCES
 from security.authentication.atm_auth import (
     ATM_ID_HEADER,
@@ -54,6 +55,10 @@ _bearer = HTTPBearer(auto_error=False)
 class Actor:
     id: str
     role: str
+    # Filled by get_actor from the presented token (E3-6: /auth/me, /auth/logout).
+    username: str = ""
+    token_jti: str | None = None
+    token_expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -100,7 +105,14 @@ def get_actor(
     if user.role != claims.role:
         # A role changed after the token was issued: the token must be renewed.
         raise _unauthorized("Token role no longer matches the account")
-    return Actor(id=user.id, role=user.role)
+    # E3-6: a token revoked by /auth/logout is refused until it expires (one
+    # primary-key lookup). Same 401 authentication_failed, generic message.
+    if db.get(RevokedToken, claims.jti) is not None:
+        raise _unauthorized("Token is no longer valid")
+    return Actor(
+        id=user.id, role=user.role, username=user.username,
+        token_jti=claims.jti, token_expires_at=claims.expires_at,
+    )
 
 
 def get_atm(
