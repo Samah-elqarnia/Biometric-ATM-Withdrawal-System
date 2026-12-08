@@ -10,7 +10,10 @@ pas une application publique. Depuis `v0.3-securite`, la couche de sécurité de
 l'étudiant 3 est intégrée : JWT HS256 pour le personnel (`/auth/login`),
 signature HMAC des requêtes DAB, RBAC `agent/supervisor/auditor/admin`, gabarits
 chiffrés AES-256-GCM avec clé versionnée, TOTP pour les retraits à risque,
-transaction signée et journal d'audit chaîné HMAC. Aucune opération protégée
+transaction signée et journal d'audit chaîné HMAC. `GET /auth/me` donne au portail
+l'utilisateur connecté et son rôle ; `POST /auth/logout` révoque le jeton (table
+`revoked_tokens`, migration `0004`). Rôles et routes : voir le tableau de
+`security/README.md` et de `docs/api.md`. Aucune opération protégée
 ne retombe sur un mode non protégé : sans clé ou sans preuve, la réponse est
 401/403/503, jamais une autorisation.
 

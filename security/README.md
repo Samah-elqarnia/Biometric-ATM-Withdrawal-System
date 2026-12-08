@@ -38,10 +38,18 @@ refus a lieu à la première opération qui en a besoin.
 | `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval` | `/enroll`, `/clients*`, `/accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `/auth/approval` |
 | `auditor` | `view_audit` | `/audit/events`, `/audit/integrity` **uniquement** |
 | `admin` | `view_metrics` | `/metrics` **uniquement** (aucun accès aux clients, aux gabarits ni au journal) |
+| tout rôle du personnel | — (jeton valide seulement) | `GET /auth/me`, `POST /auth/logout` (E3-6 : la session de l'appelant ; seules exceptions, explicites, au test de dérive) |
 
 Un test (`backend/app/tests/test_rbac_http.py`) vérifie que chaque route du
 personnel demande exactement la permission prévue : la matrice ne peut plus
-dériver des gardes réels.
+dériver des gardes réels. Les deux seules exceptions, listées explicitement dans le
+test, sont `/auth/me` et `/auth/logout` : elles ne portent que sur la session de
+l'appelant et demandent un jeton valide, sans permission.
+
+Révocation (E3-6) : le `jti` d'un jeton présenté à `/auth/logout` est enregistré dans
+`revoked_tokens` jusqu'à l'expiration du jeton ; `get_actor` refuse alors ce jeton (401).
+Le jeton d'approbation superviseur n'est pas concerné (voir les points non corrigés de
+`docs/corrections_etudiants_2_3.md`).
 
 ## Variables d'environnement
 

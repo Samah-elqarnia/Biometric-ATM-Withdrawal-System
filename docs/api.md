@@ -13,17 +13,27 @@ répond 503 « sécurité non intégrée » : l'authentification est réelle et
 | `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval` | `/enroll`, `/clients*`, `/accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `/auth/approval` |
 | `auditor` | `view_audit` | `/audit/events`, `/audit/integrity` **uniquement** |
 | `admin` | `view_metrics` | `/metrics` **uniquement** (aucun accès aux clients, aux gabarits ni au journal) |
+| tout rôle du personnel | — (jeton valide seulement) | `GET /auth/me`, `POST /auth/logout` (E3-6 : la session de l'appelant ; seules exceptions, explicites, au test de dérive) |
 
 `/auth/login` renvoie `role` parmi `agent`, `supervisor`, `auditor`, `admin`.
 Sans jeton : `401 authentication_failed` ; mauvais rôle :
 `403 {"code":"authorization_failed","message":"Permission '<permission>' required"}`.
 Un DAB (requête signée) n'a accès à aucune route du personnel.
 
+Déconnexion (E3-6) : après `POST /auth/logout`, le même jeton reçoit
+`401 {"code":"authentication_failed","message":"Token is no longer valid"}` sur toute
+route du personnel (y compris un second `/auth/logout`). Les autres jetons du même
+utilisateur restent valables. La révocation est stockée en base (table
+`revoked_tokens`, migration `0004`), donc survit à un redémarrage et vaut pour tous les
+processus ; les lignes expirées sont supprimées lors des déconnexions suivantes. Un jeton
+expiré reçoit lui aussi 401. Le portail appelle `/auth/me` au chargement pour connaître
+le rôle, et `/auth/logout` à la déconnexion.
+
 ## Identités acceptées
 
 | Source | Preuve | Routes |
 |---|---|---|
-| Personnel | `Authorization: Bearer <JWT>` (HS256, 15 min) | `/enroll`, `/clients*`, `/accounts*`, `/templates*`, `/auth/approval`, `/audit*`, `/metrics` |
+| Personnel | `Authorization: Bearer <JWT>` (HS256, 15 min, révocable par `/auth/logout`) | `/enroll`, `/clients*`, `/accounts*`, `/templates*`, `/auth/approval`, `/auth/me`, `/auth/logout`, `/audit*`, `/metrics` |
 | DAB | En-têtes `X-ATM-ID`, `X-ATM-Timestamp`, `X-ATM-Nonce`, `X-ATM-Signature` | `/auth/challenge`, `/verify`, `/auth/totp/verify`, `/withdrawals/authorize` |
 | Superviseur | `X-Supervisor-Approval: <jeton lié à l'opération>` | `/withdrawals/alternative` |
 
@@ -52,6 +62,8 @@ session, clé d'idempotence, DAB). Un montant modifié en transit est refusé en
 | Route | Corps | Réponse | Accès |
 |---|---|---|---|
 | `POST /auth/login` | `{username,password}` | `{access_token,token_type,role,expires_in}` | public, limité par quota |
+| `GET /auth/me` | — | `{user_id,username,role,expires_at}` ; `expires_at` = expiration du jeton présenté, ISO 8601 UTC (`"2026-12-08T19:48:16Z"`) ; jamais le hash, le jeton ni le `jti` | tout rôle du personnel |
+| `POST /auth/logout` | — | `{status:"logged_out"}` ; le jeton présenté est révoqué jusqu'à son expiration | tout rôle du personnel |
 | `POST /auth/approval` | `{client_id,account_id,amount,idempotency_key,cnie_checked}` | `{approval_token,operation_digest,expires_in}` | superviseur |
 | `POST /auth/totp/verify` | `{session_id,code}` | `{session_id,verified}` | DAB + session vérifiée |
 | `POST /enroll` | multipart: `first_name,last_name,cnie,phone,email,consent,face_image,fingerprint_image` | 201 `{status,message,client_id,totp_uri}` | agent |
@@ -178,7 +190,8 @@ renommés, le frontend doit les comparer tels quels.
   (`biometric_templates.subject_id`) n'est **jamais** écrit dans le journal.
 - Connexions du personnel (inchangées) : `staff_login` met l'utilisateur dans `actor_id`
   et laisse `subject_id` vide ; `staff_login_failed` met l'utilisateur (s'il existe) dans
-  `subject_id` ; `staff_login_blocked` n'a pas de sujet.
+  `subject_id` ; `staff_login_blocked` n'a pas de sujet. `staff_logout` (E3-6) met
+  l'utilisateur dans `actor_id` et son rôle dans `detail` ; ni le jeton ni son `jti`.
 - Limite d'essais : `verification_rejected`, `challenge_blocked` (detail = défi),
   `client_blocked` (seuil atteint), `challenge_refused_fallback_required` (actor = DAB)
   et `verification_refused_fallback_required` (detail = défi).

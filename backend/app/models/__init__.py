@@ -6,6 +6,7 @@ from backend.app.models.security import (
     AuditEvent,
     AuthChallenge,
     AuthSession,
+    RevokedToken,
     TotpSecret,
     User,
 )
@@ -13,6 +14,6 @@ from backend.app.models.transaction import Transaction
 
 __all__ = [
     "Account", "AtmDevice", "AuditEvent", "AuthChallenge", "AuthSession",
-    "BiometricTemplate", "Client", "SubjectLink", "TotpSecret",
+    "BiometricTemplate", "Client", "RevokedToken", "SubjectLink", "TotpSecret",
     "Transaction", "User",
 ]

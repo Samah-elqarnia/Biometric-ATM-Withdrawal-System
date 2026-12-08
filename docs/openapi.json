@@ -475,6 +475,54 @@
         }
       }
     },
+    "/auth/logout": {
+      "post": {
+        "summary": "Logout",
+        "description": "E3-6: revoke the presented access token until it expires (any staff role).",
+        "operationId": "logout_auth_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "summary": "Me",
+        "description": "E3-6: who is logged in, for the staff portal (any staff role).",
+        "operationId": "me_auth_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/auth/totp/verify": {
       "post": {
         "summary": "Totp Verify",
@@ -1692,6 +1740,50 @@
           "password"
         ],
         "title": "LoginIn"
+      },
+      "LogoutOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "logged_out",
+            "title": "Status",
+            "default": "logged_out"
+          }
+        },
+        "type": "object",
+        "title": "LogoutOut"
+      },
+      "MeOut": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role",
+            "description": "Staff role: agent, supervisor, auditor or admin"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "Expiry of the presented token (ISO 8601, UTC)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "username",
+          "role",
+          "expires_at"
+        ],
+        "title": "MeOut",
+        "description": "Who is logged in (E3-6). Never the password hash, the token or its jti."
       },
       "TokenOut": {
         "properties": {

@@ -1,17 +1,19 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.config import SESSION_TTL_SECONDS
 from backend.app.database.connection import get_db
-from backend.app.models import AuthSession, TotpSecret, User
+from backend.app.models import AuthSession, RevokedToken, TotpSecret, User
 from backend.app.schemas.security import (
-    ApprovalIn, ApprovalOut, LoginIn, TokenOut, TotpVerifyIn, TotpVerifyOut,
+    ApprovalIn, ApprovalOut, LoginIn, LogoutOut, MeOut, TokenOut, TotpVerifyIn,
+    TotpVerifyOut,
 )
 from backend.app.security_boundary import (
-    http_error, require, get_atm, Actor,
+    http_error, require, get_actor, get_atm, Actor,
 )
 from backend.app.services.audit_service import record
 from backend.app.services.fallback_service import operation_digest_for
@@ -111,6 +113,36 @@ def login(
     return TokenOut(
         access_token=access_token,
         role=user.role, expires_in=access_token_ttl_seconds(),
+    )
+
+
+@router.post("/auth/logout", response_model=LogoutOut)
+def logout(db: Session = Depends(get_db), actor: Actor = Depends(get_actor)) -> LogoutOut:
+    """E3-6: revoke the presented access token until it expires (any staff role)."""
+    now = datetime.now(timezone.utc)
+    # Opportunistic cleanup: revocations of tokens that expired anyway are useless.
+    db.execute(delete(RevokedToken).where(RevokedToken.expires_at < now))
+    db.add(RevokedToken(jti=actor.token_jti, expires_at=actor.token_expires_at, revoked_at=now))
+    # The event names the user only: never the token nor its jti.
+    record(db, "staff_logout", actor_id=actor.id, detail=actor.role)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        # Two concurrent logouts with the same token: the other one won.
+        db.rollback()
+        raise HTTPException(
+            401, {"code": "authentication_failed", "message": "Token is no longer valid"},
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    return LogoutOut()
+
+
+@router.get("/auth/me", response_model=MeOut)
+def me(actor: Actor = Depends(get_actor)) -> MeOut:
+    """E3-6: who is logged in, for the staff portal (any staff role)."""
+    return MeOut(
+        user_id=actor.id, username=actor.username, role=actor.role,
+        expires_at=actor.token_expires_at,
     )
 
 

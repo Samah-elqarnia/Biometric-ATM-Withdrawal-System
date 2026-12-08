@@ -858,6 +858,110 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
 
 ---
 
+## G10. E3-6 : déconnexion avec révocation du jeton (`/auth/logout`) et `/auth/me`
+
+- **Audit** : E3-6. Il n'y avait ni déconnexion ni révocation : le `jti` était émis mais
+  jamais vérifié, un jeton volé restait valable 900 s, et le portail ne pouvait connaître
+  l'utilisateur connecté qu'en décodant le jeton.
+- **Fichiers** :
+  - nouveaux : `backend/alembic/versions/0004_revoked_tokens.py`,
+    `backend/app/tests/test_logout.py` ;
+  - modifiés : `backend/app/models/security.py`, `backend/app/models/__init__.py`,
+    `backend/app/schemas/security.py`, `backend/app/security_boundary.py`,
+    `backend/app/routers/auth.py`, `backend/app/tests/test_rbac_http.py`, `docs/openapi.json`,
+    `docs/api.md`, `security/README.md`, `backend/README.md`.
+- **Ce qui a changé** :
+  - **Stockage** : migration `0004_revoked_tokens` (`down_revision = 0003_client_failures` ;
+    0001 à 0003 ne sont pas touchées). Elle crée la table `revoked_tokens` :
+    - `jti` `VARCHAR(64)`, clé primaire ;
+    - `expires_at` `timestamptz`, avec l'index `ix_revoked_tokens_expires_at` ;
+    - `revoked_at` `timestamptz`.
+
+    Le modèle `RevokedToken` est dans `models/security.py`. Il n'y a pas de stockage en
+    mémoire : la révocation survit à un redémarrage et vaut pour tous les processus.
+  - **`POST /auth/logout`** (tout rôle du personnel authentifié) :
+    - il supprime d'abord les révocations déjà expirées (nettoyage opportuniste, sans tâche
+      de fond) ;
+    - il enregistre le `jti` du jeton présenté avec son `exp` ;
+    - il écrit l'événement `staff_logout` (`actor_id` = l'utilisateur, `detail` = son rôle ;
+      ni le jeton ni le `jti`) ;
+    - il répond 200 `{"status":"logged_out"}`.
+
+    Deux déconnexions simultanées avec le même jeton : la seconde reçoit 401 (conflit de clé
+    primaire intercepté), jamais 500.
+  - **`get_actor`** : les contrôles existants (jeton, utilisateur actif, rôle inchangé) gardent
+    leur ordre. Un seul contrôle est ajouté **après** eux : une lecture par clé primaire dans
+    `revoked_tokens`. Un jeton révoqué reçoit le 401 habituel,
+    `{"code":"authentication_failed","message":"Token is no longer valid"}`, avec
+    `WWW-Authenticate: Bearer`. `Actor` porte en plus, avec des valeurs par défaut,
+    `username`, `token_jti` et `token_expires_at` : les constructions existantes
+    `Actor(id, role)` ne changent pas.
+  - **`GET /auth/me`** (tout rôle du personnel) renvoie
+    `{"user_id","username","role","expires_at"}`, rien d'autre.
+    - Choix : `expires_at` est l'expiration du jeton présenté, en ISO 8601 UTC (par exemple
+      `"2026-12-08T19:48:16Z"`) ; le nombre de secondes restantes est déjà dans
+      `expires_in` à la connexion.
+    - Jamais le hash du mot de passe, le jeton ni le `jti`.
+  - **RBAC** : ces deux routes ne demandent aucune permission, seulement un jeton valide.
+    Le test de dérive (`test_rbac_http.py`) a maintenant une liste d'exceptions **explicite
+    et minimale**, `AUTHENTICATED_ONLY_ROUTES = {GET /auth/me, POST /auth/logout}`. Une
+    phrase explique pourquoi : elles ne portent que sur la session de l'appelant. Le test
+    vérifie qu'elles dépendent bien de `get_actor`, et reste strict pour toutes les autres
+    routes.
+- **Pourquoi** : un jeton volé ou une session laissée ouverte doivent pouvoir être coupés
+  avant les 900 s. Le portail doit pouvoir connaître le rôle sans décoder le jeton lui-même.
+- **Comment tester** :
+  - suite complète : **217 passed, 2 skipped** ; PostgreSQL : 2 passed ;
+  - `test_logout.py` (6 tests) :
+    - après un logout, le même jeton reçoit 401 sur `/auth/me` et sur `/clients`, et un
+      second logout reçoit 401 ;
+    - un autre jeton du même utilisateur et le jeton d'un autre utilisateur restent valables ;
+    - `/auth/me` renvoie exactement les 4 champs, avec les bonnes valeurs, sans hash ni jeton ;
+    - un jeton expiré reçoit 401 sur `/auth/me` et sur `/auth/logout` ;
+    - le nettoyage : les lignes expirées sont supprimées, une révocation encore valable est
+      gardée ;
+    - `staff_logout` est journalisé sans le jeton ni le `jti`, et la chaîne d'audit est
+      valide ;
+    - une table `revoked_tokens` vide ne bloque rien.
+  - `test_rbac_http.py` :
+    - le test de dérive a ses exceptions explicites ;
+    - **nouveau** `test_drift_check_fails_on_a_new_unguarded_route` : une route fictive
+      `/clients/export`, sans garde puis avec seulement `get_actor`, fait échouer la
+      vérification ;
+    - `/auth/me` et `/auth/logout` sont ajoutées aux tests 401 sans jeton et 401 pour un
+      DAB signé ;
+    - la matrice rôle × route donne 200 sur `/auth/me` puis `/auth/logout` pour l'agent, le
+      superviseur, l'auditeur et l'admin.
+  - **Migration sur `coder-pg`** : `upgrade head` (`0004_revoked_tokens`), puis
+    `downgrade -1` (`0003_client_failures`), puis `upgrade head` : tout passe, la table et
+    l'index sont créés. `alembic check` ne signale rien sur `revoked_tokens`. Il ne signale
+    qu'une différence déjà présente avant ce groupe (`audit_events.sequence` nullable dans la
+    migration 0002), sans lien avec G10 et non modifiée (les migrations 0001 et 0002 ne
+    doivent pas être touchées).
+  - **Parcours réel** (`DEMO_INITIAL_BALANCE=5000.00`) :
+    - retrait accepté : 200 `"amount":"1000.00"` ;
+    - `login auditor1` → 200 ;
+    - `GET /auth/me` → 200
+      `{"user_id":"c8e0…","username":"auditor1","role":"auditor","expires_at":"2026-12-08T19:48:16Z"}` ;
+    - `POST /auth/logout` → 200 `{"status":"logged_out"}` ;
+    - `GET /auth/me` avec le même jeton → 401 `Token is no longer valid` ; même résultat sur
+      `/audit/events` et pour un second logout ;
+    - second login → 200, et `/auth/me` avec ce nouveau jeton → 200 ;
+    - en base : 1 ligne dans `revoked_tokens`, l'événement
+      `staff_logout actor=<auditor1> detail=auditor`, et `/audit/integrity` → `valid:true`.
+- **Commit suggéré** :
+  ```
+  fix(securite): add /auth/logout with token revocation and /auth/me (E3-6)
+  ```
+- **À valider par l'étudiant 3.** Pour l'étudiant 4 (frontend) : le portail appelle
+  `GET /auth/me` au chargement pour connaître l'utilisateur et son rôle, et
+  `POST /auth/logout` à la déconnexion. Ensuite, le jeton n'est plus accepté nulle part et
+  doit être oublié côté navigateur.
+- **Base existante** : appliquer la migration (`alembic upgrade head`) avant de lancer cette
+  version.
+
+---
+
 ## Points non corrigés (récapitulatif)
 
 | Point | Groupe | Raison |
@@ -870,4 +974,6 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
 | E2-9, E2-10, E2-13, E2-14, E2-15, E2-17 | — | Hors de la liste des groupes 1 à 6. |
 | Contrôle bloquant des clés au démarrage du serveur | G9 (E3-7) | Demandé par le coordinateur : les tests et le développement doivent pouvoir importer l'application sans clés. Le refus a lieu à la première opération qui a besoin d'une clé (503 `security_misconfigured`), et la variable manquante est nommée dans le journal du serveur. |
 | Renommage des anciens événements `withdrawal_withdrawal` | G9 | Journal en ajout seul, chaîné par HMAC : les anciens événements gardent leur nom. |
+| Usage unique du jeton d'approbation superviseur | G10 (E3-6) | Hors du périmètre du groupe, à la demande du coordinateur. Le jeton reste réutilisable pendant 120 s, mais seulement pour la **même** opération exacte (empreinte liée au client, au compte, au montant, à la clé d'idempotence et à la vérification CNIE). Le rejeu est neutralisé par l'idempotence du retrait de secours. |
+| `alembic check` signale `audit_events.sequence` (nullable) | G10 | Différence antérieure au groupe, dans la migration 0002, qui ne doit pas être modifiée. Une migration dédiée pourrait l'aligner plus tard. |
 | Un compte **inactif** avec le **bon** mot de passe répond « Account is not active » (401), ce qui révèle que le compte existe et que le mot de passe est juste | G7 (suggestion de la relecture) | Comportement antérieur aux corrections, qui relève de l'étudiant 3 : répondre « Invalid credentials » dans ce cas aussi. |
