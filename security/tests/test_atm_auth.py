@@ -60,6 +60,39 @@ def test_wrong_secret_unknown_device_and_bad_signature_are_refused():
         _verify(nonce=nonce, signature="0" * 64)
 
 
+def test_unknown_device_and_bad_signature_give_the_same_error():
+    """E3-13: the error does not reveal whether an ATM id exists."""
+    nonce = secrets.token_urlsafe(24)
+    signature = _sign(nonce=nonce)
+    with pytest.raises(AuthenticationError) as unknown:
+        _verify(nonce=nonce, signature=signature, secret=None)
+    with pytest.raises(AuthenticationError) as forged:
+        _verify(nonce=nonce, signature="0" * 64)
+    assert unknown.value.as_detail() == forged.value.as_detail() == {
+        "code": "authentication_failed", "message": "Invalid ATM authentication",
+    }
+
+
+def test_format_checks_run_before_the_device_lookup():
+    """A malformed nonce or timestamp gives the same error for known and unknown ids."""
+    for overrides in ({"nonce": "short"}, {"timestamp": "not-a-number"},
+                      {"timestamp": str(NOW - 3600)}):
+        with pytest.raises(AuthenticationError) as known:
+            _verify(signature="0" * 64, **overrides)
+        with pytest.raises(AuthenticationError) as unknown:
+            _verify(signature="0" * 64, secret=None, **overrides)
+        assert known.value.as_detail() == unknown.value.as_detail()
+        assert known.value.message != "Invalid ATM authentication"
+
+
+def test_unknown_device_does_not_consume_the_nonce():
+    nonces = NonceManager(ttl_seconds=600)
+    nonce = secrets.token_urlsafe(24)
+    with pytest.raises(AuthenticationError):
+        _verify(nonce=nonce, signature="0" * 64, secret=None, nonces=nonces)
+    assert _verify(nonce=nonce, nonces=nonces) == ATM
+
+
 def test_stale_and_future_timestamps_are_refused():
     with pytest.raises(AuthenticationError):
         _verify(timestamp=str(NOW - 3600))

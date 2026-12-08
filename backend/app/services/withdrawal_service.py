@@ -101,10 +101,11 @@ def _check_failure_settings() -> None:
         client_max_failed_verifications()
         client_failed_window_seconds()
     except ValueError as exc:
-        # The rejected value itself is never logged.
-        logger.error("Biometric attempt limit refused: invalid CLIENT_* setting")
+        # The variable name goes to the server log only (never the value, never
+        # the response: G9 retouch).
+        logger.error("Biometric attempt limit refused: invalid CLIENT_* setting (%s)", exc)
         raise HTTPException(500, {
-            "code": "server_misconfigured", "message": f"Server misconfiguration: {exc}",
+            "code": "server_misconfigured", "message": "Server misconfiguration",
         }) from exc
 
 
@@ -259,6 +260,15 @@ def verify_challenge(
     return session.id, "accepted", totp_required
 
 
+#: Stable audit name of an executed withdrawal, per transaction type. Before G9
+#: the ATM withdrawal was journaled as ``withdrawal_withdrawal`` (built from the
+#: type); events already in a database keep that name (append-only journal).
+EXECUTED_EVENTS = {
+    "withdrawal": "withdrawal_executed",
+    "alternative": "withdrawal_alternative",
+}
+
+
 def debit(
     db: Session, account: Account, amount: Decimal, key: str,
     *, atm_id: str | None, challenge_id: str | None, kind: str,
@@ -274,7 +284,7 @@ def debit(
     db.add(transaction)
     db.flush()
     record(
-        db, f"withdrawal_{kind}", subject_id=account.client_id,
+        db, EXECUTED_EVENTS[kind], subject_id=account.client_id,
         detail=transaction.id,  # never images, biometric scores or secrets
     )
     return transaction

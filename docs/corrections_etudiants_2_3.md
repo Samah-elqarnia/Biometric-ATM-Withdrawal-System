@@ -91,6 +91,8 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
      **refus de l'enrôlement en `500`** avec un message explicite :
      `{"detail": "Server misconfiguration: DEMO_INITIAL_BALANCE must be a decimal >= 0 with at most 2 decimals"}`
      (forme finale depuis G3 : `{"detail":{"code":"server_misconfigured","message":…}}`).
+     **Depuis la retouche G9**, le message est générique, `"Server misconfiguration"`, et le
+     nom de la variable n'est plus que dans le journal du serveur.
      La variable est lue et validée **au tout début** de `enroll()`, avant tout calcul de gabarit ou toute
      écriture : rien n'est créé à moitié. Le refus est journalisé côté serveur
      (`logger.error`, module `enrollment_service`) **sans la valeur fournie**. La lecture se fait à chaque enrôlement (comme
@@ -292,7 +294,8 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
 
      Elles sont relues à chaque appel, comme `DEMO_INITIAL_BALANCE`. Chacune doit être un entier ≥ 1 ;
      sinon `/auth/challenge` et `/verify` répondent `500 server_misconfigured`, avec une ligne de journal
-     côté serveur qui ne contient pas la valeur.
+     côté serveur qui ne contient pas la valeur. Depuis la retouche G9, le message de la réponse
+     est générique (`"Server misconfiguration"`) ; le journal nomme la variable.
   2. **Comptage** : chaque échec biométrique du client compte, quel que soit le défi. Un refus de
      décision compte, une erreur de **capture** aussi (`INVALID_IMAGE`, `LOW_IMAGE_QUALITY`,
      `FACE_NOT_DETECTED`, `FINGERPRINT_UNREADABLE` ; les 413 et images vides sont refusés avant).
@@ -699,6 +702,162 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
 
 ---
 
+## G9. E3-7, E3-8, E3-13 et nom de l'événement de retrait
+
+- **Audit** : E3-7 (500 quand une clé manque), E3-8 (CNIE dans le QR TOTP), E3-13 (messages
+  d'erreur du DAB énumérables), et l'événement `withdrawal_withdrawal`.
+- **Fichiers modifiés** :
+  - `security/errors.py`, `security/authentication/atm_auth.py` ;
+  - `backend/app/errors.py`, `backend/app/security_boundary.py`, `backend/app/routers/auth.py` ;
+  - `backend/app/services/enrollment_service.py`, `backend/app/services/withdrawal_service.py` ;
+  - tests : `backend/app/tests/test_missing_keys.py` (nouveau), `test_enrollment.py`,
+    `test_security_flow.py`, `test_audit_events.py`, `security/tests/test_atm_auth.py`,
+    `security/tests/test_audit_chain.py` ;
+  - `docs/api.md`, `security/README.md`.
+  - `docs/openapi.json` régénéré : identique (aucun schéma ne change).
+
+### E3-7 : 503 propre quand une clé de sécurité manque
+
+- **Ce qui a changé** :
+  - `backend/app/errors.py` : nouveau gestionnaire pour toute `SecurityError` qui sort d'une
+    route. Il renvoie le statut porté par l'exception et `exc.as_detail()`, au format
+    `{code, message}` (et `Retry-After` pour un 429). Pour une `SecurityConfigurationError`,
+    il écrit la vraie raison (par exemple `JWT_SECRET must be set`) dans le journal du
+    serveur (`logger.error`).
+  - `security/errors.py` : `SecurityConfigurationError.as_detail()` renvoie toujours
+    `{"code":"security_misconfigured","message":"Security service is not configured"}`.
+    Le message interne (`exc.message`) est conservé pour les journaux. Le code
+    `security_misconfigured` existait déjà et est documenté ; il est gardé tel quel (stable).
+    Cela couvre aussi les routes qui passaient déjà par `http_error` (`get_atm`,
+    `get_actor`), qui renvoyaient 503 mais avec le nom de la variable dans le message.
+  - `/auth/login` :
+    - **retouche de la relecture** : `jwt_secret()` et `audit_hmac_key()` sont lus **au tout
+      début**, avant tout `hit()` du limiteur et avant la vérification du mot de passe. Un
+      serveur mal configuré répond 503 quel que soit le mot de passe, sans consommer de
+      quota ;
+    - le jeton est aussi émis **avant** l'écriture de l'événement `staff_login`. Si le
+      jeton ne peut pas être émis, rien n'est journalisé ni validé (503).
+- **Avant / après** (même test lancé sur `snap/G8`, puis sur G9) :
+  - avant : `/auth/login` sans `JWT_SECRET` → **500** (exception non gérée). Avec
+    seulement la clé d'audit, `staff_login` était validé avant l'échec du jeton. Les autres
+    routes renvoyaient 503 avec `"JWT_SECRET must be set"`, `"ATM_KEYS must be set"`, etc.
+    dans la réponse ;
+  - après : 503 `security_misconfigured` partout, sans nom de variable ni trace.
+- **Non fait volontairement** : pas de contrôle bloquant au démarrage (voir le
+  récapitulatif).
+- **Retouche de la relecture** : `/audit/integrity` avec un jeton valide mais sans
+  `AUDIT_HMAC_KEY` répond maintenant **503 `security_misconfigured`** (la route lit la clé
+  avant de vérifier la chaîne). Avant, il répondait 200
+  `{"valid":false,"reason":"security_misconfigured"}`, ce qui ressemblait à une chaîne
+  cassée. La fonction `verify_stored_chain` du service n'est pas modifiée.
+- **Retouche de la relecture : 500 `server_misconfigured`** (`DEMO_INITIAL_BALANCE` en G2,
+  `CLIENT_MAX_FAILED_VERIFICATIONS` et `CLIENT_FAILED_WINDOW_SECONDS` en G5). Le message
+  de la réponse est désormais générique, `"Server misconfiguration"`, avec le code
+  `server_misconfigured`. Le nom de la variable n'apparaît que dans `logger.error`
+  (`enrollment_service`, `withdrawal_service`), jamais avec sa valeur. Tests adaptés :
+  `test_enrollment.py::test_invalid_demo_initial_balance_refuses_enrollment` et
+  `test_client_attempts.py::test_invalid_limit_settings_fail_explicitly`.
+
+### E3-8 : le QR TOTP ne contient plus la CNIE
+
+- `enrollment_service.py` : `provisioning_uri(secret, account_name=client.id)` remplace
+  `account_name=cnie`. L'URI devient
+  `otpauth://totp/Biometric%20ATM%20%28demo%29%3A<client_id>?secret=…&issuer=Biometric%20ATM%20%28demo%29&…`.
+- La forme de `totp_uri` et celle du secret ne changent pas, et la réponse d'enrôlement reste
+  `{status, message, client_id, totp_uri}`.
+- Conséquence pour l'usager : l'application d'authentification affiche l'identifiant du
+  client au lieu de la CNIE. Un secret déjà enrôlé reste valable (le libellé n'entre pas
+  dans le calcul du code).
+
+### E3-13 : échecs d'authentification du DAB non énumérables
+
+- `atm_auth.verify_request` :
+  - les contrôles qui ne dépendent pas du DAB (en-têtes présents, format du nonce, format de
+    l'horodatage, dérive d'horloge) passent **avant** la recherche du secret. Auparavant,
+    « Unknown ATM device » sortait avant eux : avec un nonce trop court, un identifiant
+    inconnu répondait « Unknown » et un identifiant connu « Malformed nonce » ;
+  - un identifiant inconnu et une signature fausse lèvent la **même** erreur :
+    401 `authentication_failed`, « Invalid ATM authentication ». Dans les deux cas, un HMAC
+    est calculé (avec un secret factice quand l'identifiant est inconnu), pour que le temps
+    de réponse soit comparable ;
+  - le nonce n'est consommé (409 `replay_detected` au rejeu) qu'après une signature valide :
+    une requête refusée ne « brûle » pas son nonce, et le 409 ne peut pas sortir pour un
+    identifiant inconnu.
+- `security_boundary.require_signed_transaction` : « Unknown ATM device » devient lui aussi
+  « Invalid ATM authentication ».
+- Inchangés : « Missing ATM authentication headers », les messages de format et d'horloge
+  (401), le rejeu (409), et le 403 « ATM device is not active » après une signature valide.
+- `MESSAGE_CODES` n'a pas besoin de changer : ces erreurs portent déjà un détail
+  `{code, message}`. Le test de couverture (`test_errors.py`) passe.
+
+### Nom de l'événement de retrait exécuté
+
+- `withdrawal_service.debit()` n'écrit plus `f"withdrawal_{kind}"` mais
+  `EXECUTED_EVENTS[kind]` : `withdrawal_executed` pour le retrait DAB (au lieu de
+  `withdrawal_withdrawal`), et `withdrawal_alternative` (inchangé) pour le secours.
+- Usages mis à jour : `test_audit_events.py`, `security/tests/test_audit_chain.py`, et
+  `docs/api.md` (section « Journal d'audit »). Les READMEs ne listent pas les événements :
+  rien à changer. Aucun usage dans `frontend/`.
+- **Base existante** : les anciens événements gardent le nom `withdrawal_withdrawal`
+  (journal en ajout seul, chaîné par HMAC). Un lecteur du journal doit accepter les deux
+  noms.
+
+### Comment tester
+
+- Suite complète : **210 passed, 2 skipped** après les retouches (208 au premier tour,
+  194 avant le groupe). PostgreSQL : 2 passed.
+- Tests ajoutés :
+  - `test_missing_keys.py` (sans clés, un test par route) :
+    - `test_login_without_jwt_secret_is_503_and_journals_no_success` : aucun `staff_login`
+      en base, et `JWT_SECRET` présent dans le journal du serveur ;
+    - `test_login_without_any_key_is_503` ;
+    - `test_enroll_without_keys_is_503` : sans aucune clé, et sans la seule clé des gabarits ;
+    - `test_challenge_without_keys_is_503` ;
+    - `test_audit_without_keys_is_503` : `/audit/events` et `/audit/integrity` ;
+    - `test_audit_integrity_without_audit_key_is_503` ;
+    - `test_login_misconfiguration_is_503_whatever_the_password_and_uses_no_quota` : avec le
+      bon et avec un mauvais mot de passe, 8 essais sans `JWT_SECRET` donnent 8 × 503 (jamais
+      401 ni 429), aucun quota n'est consommé, et une connexion juste après est acceptée.
+
+    Chaque réponse 503 est comparée exactement, et aucun nom de variable ni trace n'y figure.
+  - `test_enrollment.py::test_totp_uri_label_is_the_client_id_without_personal_data` :
+    libellé = émetteur + `client_id`, émetteur inchangé, et ni CNIE, ni nom, ni téléphone,
+    ni email.
+  - `test_atm_auth.py` :
+    - `test_unknown_device_and_bad_signature_give_the_same_error` ;
+    - `test_format_checks_run_before_the_device_lookup` ;
+    - `test_unknown_device_does_not_consume_the_nonce`.
+  - `test_security_flow.py::test_unknown_atm_and_forged_signature_get_identical_responses`,
+    en HTTP : même statut, même corps et même `WWW-Authenticate`.
+  - `test_audit_events.py::test_executed_withdrawal_event_names_are_stable`, et vérification
+    de `withdrawal_alternative` dans `test_alternative_refusals_are_audited`.
+- Parcours réel (curl, `DEMO_INITIAL_BALANCE=5000.00`) :
+  - retrait accepté : HTTP 200 `{"transaction_id":"…","status":"accepted","amount":"1000.00"}`,
+    et `/audit/integrity` → `{"valid":true,…}` ;
+  - `totp_uri` d'un enrôlement réel :
+    `otpauth://totp/Biometric%20ATM%20%28demo%29%3A<client_id>?secret=…&issuer=Biometric+ATM+%28demo%29&algorithm=SHA1&digits=6&period=30`.
+    La CNIE est absente, le `client_id` est présent ;
+  - DAB inconnu et signature fausse : tous deux `401`,
+    `{"detail":{"code":"authentication_failed","message":"Invalid ATM authentication"}}`,
+    `WWW-Authenticate: Bearer`, corps identiques octet pour octet ;
+  - serveur lancé **sans `JWT_SECRET`** : `POST /auth/login` → `503`
+    `{"detail":{"code":"security_misconfigured","message":"Security service is not configured"}}`.
+    Le journal du serveur contient
+    `Security configuration error on POST /auth/login: JWT_SECRET must be set` ;
+  - serveur lancé **sans aucune clé** : `/auth/login`, `/enroll`, `/auth/challenge` et
+    `/audit/events` → le même 503 ;
+  - en base : le nouveau retrait est journalisé `withdrawal_executed`, à côté des anciens
+    `withdrawal_withdrawal` laissés tels quels.
+- **Commit suggéré** :
+  ```
+  fix(securite): 503 on missing keys, TOTP label without CNIE, uniform ATM auth errors, event naming (E3-7, E3-8, E3-13)
+  ```
+- **À valider par l'étudiant 3.** À signaler à l'étudiant 4 (frontend) : le message
+  « Invalid ATM authentication » remplace « Unknown ATM device » et « Invalid ATM
+  signature » ; l'événement `withdrawal_executed` remplace `withdrawal_withdrawal`.
+
+---
+
 ## Points non corrigés (récapitulatif)
 
 | Point | Groupe | Raison |
@@ -709,4 +868,6 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
 | Test PostgreSQL de `/verify` concurrents dans le dépôt | G5 (E2-3) | Il demanderait la biométrie et le chiffrement dans des threads ; le reviewer l'a vérifié à part (5 `/verify` simultanés : compteur exact, aucun interblocage). |
 | Schéma OpenAPI des requêtes préalables CORS refusées (400 en texte brut) | G6 (E2-1) | Réponse standard de Starlette, lue seulement par le navigateur ; non modifiée. |
 | E2-9, E2-10, E2-13, E2-14, E2-15, E2-17 | — | Hors de la liste des groupes 1 à 6. |
+| Contrôle bloquant des clés au démarrage du serveur | G9 (E3-7) | Demandé par le coordinateur : les tests et le développement doivent pouvoir importer l'application sans clés. Le refus a lieu à la première opération qui a besoin d'une clé (503 `security_misconfigured`), et la variable manquante est nommée dans le journal du serveur. |
+| Renommage des anciens événements `withdrawal_withdrawal` | G9 | Journal en ajout seul, chaîné par HMAC : les anciens événements gardent leur nom. |
 | Un compte **inactif** avec le **bon** mot de passe répond « Account is not active » (401), ce qui révèle que le compte existe et que le mot de passe est juste | G7 (suggestion de la relecture) | Comportement antérieur aux corrections, qui relève de l'étudiant 3 : répondre « Invalid credentials » dans ce cas aussi. |

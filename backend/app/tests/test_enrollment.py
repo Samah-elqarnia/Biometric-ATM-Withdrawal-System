@@ -60,6 +60,26 @@ def test_enrollment_returns_one_time_totp_uri(context):
     assert "totp_uri" not in client
 
 
+def test_totp_uri_label_is_the_client_id_without_personal_data(context):
+    """E3-8: the QR label never carries the CNIE nor any other personal field."""
+    from urllib.parse import parse_qs, unquote, urlparse
+
+    data = {**_data(cnie="CNIE-E38-777"), "first_name": "Prenom-E38",
+            "last_name": "Nom-E38", "phone": "+212-600-E38", "email": "e38@example.test"}
+    result = context["http"].post("/enroll", data=data, files=_files())
+    assert result.status_code == 201
+    client_id, uri = result.json()["client_id"], result.json()["totp_uri"]
+    parsed = urlparse(uri)
+    assert unquote(parsed.path) == f"/Biometric ATM (demo):{client_id}"
+    query = parse_qs(parsed.query)
+    assert query["issuer"] == ["Biometric ATM (demo)"]
+    assert len(query["secret"][0]) >= 16  # same secret form as before
+    decoded = unquote(uri).lower()
+    for field in ("cnie", "first_name", "last_name", "phone", "email"):
+        value = str(data[field]).strip().lower()
+        assert value not in decoded, field
+
+
 def test_fail_closed_without_staff_auth(context):
     app.dependency_overrides.pop(get_actor)
     result = context["http"].post("/enroll", data=_data(), files=_files())
@@ -100,7 +120,8 @@ def test_invalid_demo_initial_balance_refuses_enrollment(
     result = http.post("/enroll", data=_data("TEST-BADBAL"), files=_files())
     assert result.status_code == 500
     assert result.json()["detail"]["code"] == "server_misconfigured"
-    assert "DEMO_INITIAL_BALANCE" in result.json()["detail"]["message"]
+    assert result.json()["detail"]["message"] == "Server misconfiguration"
+    assert "DEMO_INITIAL_BALANCE" not in result.text
     assert http.get("/clients").json() == []  # nothing half-written
     assert "invalid DEMO_INITIAL_BALANCE" in caplog.text
     assert value not in caplog.text  # the rejected value is never logged

@@ -33,6 +33,15 @@ Dérive acceptée : `ATM_CLOCK_SKEW_SECONDS` (30 s) ; un nonce n'est accepté
 qu'une fois. Aucun rôle, identifiant DAB ou approbation n'est lu depuis le
 corps de la requête.
 
+Échecs d'authentification du DAB (E3-13) : un identifiant de DAB inconnu et une
+signature fausse donnent **la même réponse**,
+`401 {"code":"authentication_failed","message":"Invalid ATM authentication"}`, après le
+même calcul HMAC. Seuls les en-têtes absents (« Missing ATM authentication headers »),
+un nonce ou un horodatage mal formé, une horloge hors dérive (401) et un nonce rejoué
+(`409 replay_detected`) ont leur propre message ; ces contrôles ne dépendent pas du DAB
+(le rejeu n'est testé qu'après une signature valide). Un DAB connu mais inactif répond
+`403 ATM device is not active` après une signature valide.
+
 Retraits : le DAB signe aussi la transaction exacte dans
 `X-Transaction-Signature` (HMAC de l'empreinte client, compte, montant, défi,
 session, clé d'idempotence, DAB). Un montant modifié en transit est refusé en
@@ -56,12 +65,15 @@ session, clé d'idempotence, DAB). Un montant modifié en transit est refusé en
 | `PUT /templates/{id}` | multipart: `face_image,fingerprint_image` | `{status:"updated"}` | superviseur |
 | `DELETE /templates/{id}` | — | `{status:"revoked"}` ; gabarits effacés | superviseur |
 | `GET /audit/events?limit=&offset=` | — | événements signés, ordre d'append | **auditeur** |
-| `GET /audit/integrity` | — | `{valid,checked,broken_event_id,reason}` | **auditeur** |
+| `GET /audit/integrity` | — | `{valid,checked,broken_event_id,reason}` ; 503 `security_misconfigured` sans `AUDIT_HMAC_KEY` | **auditeur** |
 | `GET /metrics` | — | évaluation synthétique hors production | admin, `ENABLE_EVALUATION_METRICS=1` |
 
 `totp_uri` n'est renvoyé **qu'une fois**, à l'enrôlement ; le secret est stocké
 chiffré (AES-256-GCM, enveloppe `BTM1`) et n'est jamais relu en clair par une
-route.
+route. Forme (E3-8) :
+`otpauth://totp/Biometric%20ATM%20%28demo%29%3A<client_id>?secret=…&issuer=Biometric%20ATM%20%28demo%29&…`.
+Le libellé du compte (affiché dans l'application d'authentification et encodé
+dans le QR) est le `client_id` : **ni CNIE, ni nom, ni téléphone, ni email**.
 
 **`verification_id` = `session_id`** : la valeur `verification_id` renvoyée par
 `/verify` (décision `accepted`) est celle à envoyer comme `session_id` à
@@ -131,9 +143,9 @@ renommés, le frontend doit les comparer tels quels.
 
 | Origine | Codes |
 |---|---|
-| Sécurité (étudiant 3, inchangés) | `authentication_failed` (401), `authorization_failed` (403), `replay_detected` (409), `integrity_failure` (422), `rate_limited` (429), `security_misconfigured` (503), `security_error` (400), `totp_required` (403), `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY` (422) |
+| Sécurité (étudiant 3, inchangés) | `authentication_failed` (401), `authorization_failed` (403), `replay_detected` (409), `integrity_failure` (422), `rate_limited` (429), `security_misconfigured` (503, message toujours « Security service is not configured » : la variable manquante n'est écrite que dans les journaux du serveur, E3-7), `security_error` (400), `totp_required` (403), `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY` (422) |
 | Biométrie (étudiant 1, inchangés) | `MODEL_ERROR`, `INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE` (422) |
-| Clients et enrôlement | `client_not_found` (404), `client_not_active` (403), `consent_required`, `cnie_required` (422), `cnie_already_enrolled` (409), `image_too_large` (413), `empty_image` (422), `server_misconfigured` (500, `DEMO_INITIAL_BALANCE` invalide) |
+| Clients et enrôlement | `client_not_found` (404), `client_not_active` (403), `consent_required`, `cnie_required` (422), `cnie_already_enrolled` (409), `image_too_large` (413), `empty_image` (422), `server_misconfigured` (500, `DEMO_INITIAL_BALANCE` ou `CLIENT_*` invalide ; message générique « Server misconfiguration », la variable n'est nommée que dans le journal du serveur) |
 | Comptes et gabarits | `account_not_found`, `template_not_found` (404), `account_not_active`, `no_active_template` (403), `client_revoked` (409) |
 | Défi, session, DAB | `fallback_required` (429, avec `Retry-After`), `challenge_not_found`, `session_not_found` (404), `atm_not_active`, `challenge_binding_mismatch`, `totp_not_enrolled` (403), `challenge_used_or_expired`, `session_used_or_expired` (409) |
 | Retraits | `invalid_amount` (422), `insufficient_balance`, `daily_limit_exceeded`, `idempotency_key_reused`, `transaction_already_executed` (409), `transaction_binding_mismatch`, `supervisor_approval_required`, `separate_roles_required` (403) |
@@ -170,6 +182,10 @@ renommés, le frontend doit les comparer tels quels.
 - Limite d'essais : `verification_rejected`, `challenge_blocked` (detail = défi),
   `client_blocked` (seuil atteint), `challenge_refused_fallback_required` (actor = DAB)
   et `verification_refused_fallback_required` (detail = défi).
+- Un retrait exécuté produit `withdrawal_executed` (DAB) ou `withdrawal_alternative`
+  (secours), avec `detail` = id de la transaction. Avant le groupe G9, le retrait DAB
+  s'appelait `withdrawal_withdrawal` : les événements déjà écrits dans une base
+  existante gardent ce nom (journal en ajout seul, chaîné par HMAC).
 - Un retrait refusé (DAB ou secours) produit `withdrawal_refused`, avec
   `detail = "<withdrawal|alternative>:<code d'erreur>:<id du défi ou clé d'idempotence>"`
   (ex. `withdrawal:insufficient_balance:<challenge_id>`), `actor_id` = DAB ou agent,

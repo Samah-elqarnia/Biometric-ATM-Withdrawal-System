@@ -29,7 +29,8 @@ def enroll(
     """Create the client, the protected templates and a one-time TOTP secret.
 
     Returns the client and its ``otpauth://`` provisioning URI, which is shown
-    once and never stored in clear text.
+    once and never stored in clear text. Its label is ``<issuer>:<client_id>``
+    (E3-8): no CNIE, name, phone or email.
     """
     try:
         # Validated first so a misconfiguration never leaves a half-done enrollment.
@@ -37,8 +38,9 @@ def enroll(
     except ValueError as exc:
         # The rejected value itself is never logged.
         logger.error("Enrollment refused: invalid DEMO_INITIAL_BALANCE setting")
+        # Generic message: the variable name stays in the log above (G9 retouch).
         raise HTTPException(500, {
-            "code": "server_misconfigured", "message": f"Server misconfiguration: {exc}",
+            "code": "server_misconfigured", "message": "Server misconfiguration",
         }) from exc
     if not consent:
         raise HTTPException(422, "Explicit consent is required")
@@ -79,5 +81,7 @@ def enroll(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(409, "CNIE already enrolled") from exc
-    uri = provisioning_uri(totp_secret, account_name=cnie)
+    # E3-8: the account label shown in the authenticator app (and encoded in
+    # the QR) is the opaque client_id, never the CNIE or any other personal field.
+    uri = provisioning_uri(totp_secret, account_name=client.id)
     return client, uri

@@ -31,6 +31,7 @@ from security.authentication.atm_auth import (
     ATM_NONCE_HEADER,
     ATM_SIGNATURE_HEADER,
     ATM_TIMESTAMP_HEADER,
+    INVALID_ATM_AUTHENTICATION,
     verify_request,
 )
 from security.authentication.authentication import read_approval
@@ -153,7 +154,7 @@ def require_signed_transaction(
         raise http_error(exc) from exc
     secret = secrets.get(atm_id)
     if secret is None:
-        raise _unauthorized("Unknown ATM device")
+        raise _unauthorized(INVALID_ATM_AUTHENTICATION)  # E3-13: no "unknown ATM" hint
     digest = transaction_digest(
         kind="withdrawal", client_id=client_id, account_id=account_id,
         amount=amount, idempotency_key=idempotency_key, session_id=session_id,

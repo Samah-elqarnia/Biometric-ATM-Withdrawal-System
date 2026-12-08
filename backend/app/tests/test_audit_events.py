@@ -110,6 +110,19 @@ def test_alternative_refusals_are_audited(context, enrolled):
     )
     assert http.post("/withdrawals/alternative", json=payload).status_code == 200
     assert verify_stored_chain(db)["valid"] is True
+    # Event naming (G9): the executed fallback is "withdrawal_alternative".
+    executed = db.scalars(select(AuditEvent).where(
+        AuditEvent.event_type == "withdrawal_alternative")).all()
+    assert len(executed) == 1 and executed[0].subject_id == enrolled["id"]
+
+
+def test_executed_withdrawal_event_names_are_stable():
+    """G9: no more "withdrawal_withdrawal" built from the transaction type."""
+    from backend.app.services.withdrawal_service import EXECUTED_EVENTS
+
+    assert EXECUTED_EVENTS == {
+        "withdrawal": "withdrawal_executed", "alternative": "withdrawal_alternative",
+    }
 
 
 def test_unknown_account_refusal_has_no_subject(context, enrolled, sign):
@@ -141,7 +154,7 @@ def test_pseudonym_and_client_id_never_in_the_same_event(context, enrolled, sign
     types = {event.event_type for event in events}
     assert {
         "enrollment_created", "challenge_issued", "verification_rejected",
-        "verification_accepted", "withdrawal_withdrawal", "template_updated",
+        "verification_accepted", "withdrawal_executed", "template_updated",
         "template_revoked",
     } <= types
     for event in events:
