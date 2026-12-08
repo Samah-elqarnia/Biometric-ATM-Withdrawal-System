@@ -18,6 +18,10 @@ def account_status(
     if client.status == "revoked":
         raise HTTPException(409, "Revoked client cannot be reactivated")
     account.status = client.status = status
+    if status == "active":
+        # A supervisor reactivation also clears the biometric failure counter (E2-3).
+        client.failed_verifications = 0
+        client.last_failed_at = None
     record(
         db, f"client_{status}", actor_id=actor_id, subject_id=client.id,
         detail=account.id,

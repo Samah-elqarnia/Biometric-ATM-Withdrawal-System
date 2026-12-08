@@ -1,4 +1,5 @@
 import logging
+import math
 import secrets
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.config import (
     CHALLENGE_TTL_SECONDS, MAX_ATTEMPTS, SESSION_TTL_SECONDS, TOTP_THRESHOLD,
+    client_failed_window_seconds, client_max_failed_verifications,
 )
 from backend.app.errors import normalize_detail
 from backend.app.models import (
@@ -62,6 +64,83 @@ def record_refusal(
         logger.exception("Could not audit a refused %s (%s)", kind, code)
 
 
+FALLBACK_MESSAGE = "Too many failed attempts: please visit a branch"
+
+
+def _aware(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+
+
+def _recent_failures(client: Client, now: datetime) -> int:
+    """Failures since the last success, while the last one is under the window."""
+    if not client.failed_verifications or client.last_failed_at is None:
+        return 0
+    age = (now - _aware(client.last_failed_at)).total_seconds()
+    return client.failed_verifications if age < client_failed_window_seconds() else 0
+
+
+def _fallback_retry_after(client: Client, now: datetime) -> int | None:
+    """Seconds until the client may retry at an ATM, or None if not blocked (E2-3)."""
+    if _recent_failures(client, now) < client_max_failed_verifications():
+        return None
+    unblock = _aware(client.last_failed_at) + timedelta(seconds=client_failed_window_seconds())
+    return max(1, math.ceil((unblock - now).total_seconds()))
+
+
+#: Capture problems the client can cause: they count as biometric failures.
+#: Server-side errors (TEMPLATE_INTEGRITY, SECRET_INTEGRITY, MODEL_ERROR,
+#: INVALID_TEMPLATE, security errors, any 5xx) never count against the client.
+CLIENT_CAPTURE_ERRORS = frozenset({
+    "INVALID_IMAGE", "LOW_IMAGE_QUALITY", "FACE_NOT_DETECTED", "FINGERPRINT_UNREADABLE",
+})
+
+
+def _check_failure_settings() -> None:
+    """Refuse (500 server_misconfigured) if the per-client limit settings are invalid."""
+    try:
+        client_max_failed_verifications()
+        client_failed_window_seconds()
+    except ValueError as exc:
+        # The rejected value itself is never logged.
+        logger.error("Biometric attempt limit refused: invalid CLIENT_* setting")
+        raise HTTPException(500, {
+            "code": "server_misconfigured", "message": f"Server misconfiguration: {exc}",
+        }) from exc
+
+
+def _counts_against_client(exc: HTTPException) -> bool:
+    if exc.status_code >= 500:
+        return False
+    return normalize_detail(exc.status_code, exc.detail)["code"] in CLIENT_CAPTURE_ERRORS
+
+
+def _fallback_required(retry_after: int) -> HTTPException:
+    # Neutral message, no count, no score: the ATM directs the client to a branch.
+    return HTTPException(
+        429, {"code": "fallback_required", "message": FALLBACK_MESSAGE},
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+def _register_failure(
+    db: Session, client: Client, challenge: AuthChallenge, *, count_client: bool = True,
+) -> None:
+    """Count one failure for the challenge and, if ``count_client``, for the
+    client (row locked by the caller)."""
+    failures = 0
+    if count_client:
+        now = datetime.now(timezone.utc)
+        failures = _recent_failures(client, now) + 1
+        client.failed_verifications = failures
+        client.last_failed_at = now
+    client_blocked = failures >= client_max_failed_verifications()
+    if challenge.attempts >= MAX_ATTEMPTS or client_blocked:
+        challenge.status = "blocked"
+        record(db, "challenge_blocked", subject_id=client.id, detail=challenge.id)
+    if failures == client_max_failed_verifications():
+        record(db, "client_blocked", subject_id=client.id, detail=challenge.id)
+
+
 def _challenge(db: Session, challenge_id: str) -> AuthChallenge:
     challenge = db.scalar(
         select(AuthChallenge).where(AuthChallenge.id == challenge_id).with_for_update()
@@ -88,6 +167,15 @@ def create_challenge(
     if not account:
         raise HTTPException(404, "Account not found")
     require_active(db, client.id, account.id)
+    _check_failure_settings()
+    retry_after = _fallback_retry_after(client, datetime.now(timezone.utc))
+    if retry_after is not None:
+        record(
+            db, "challenge_refused_fallback_required", actor_id=atm_id,
+            subject_id=client.id,
+        )
+        db.commit()
+        raise _fallback_required(retry_after)
     # Funds and limits are checked again under a lock at debit time.
     if amount <= 0:
         raise HTTPException(422, "Amount must be positive")
@@ -110,6 +198,7 @@ def verify_challenge(
     db: Session, challenge_id: str, client_id: str, atm_id: str,
     face: bytes, fingerprint: bytes, cipher: TemplateCipher,
 ) -> tuple[str, str, bool]:
+    _check_failure_settings()
     challenge = _challenge(db, challenge_id)
     if challenge.client_id != client_id or challenge.atm_id != atm_id:
         raise HTTPException(403, "Challenge binding mismatch")
@@ -123,28 +212,36 @@ def verify_challenge(
     )
     if not template or template.status != "active":
         raise HTTPException(403, "No active biometric template")
+    # Per-client limit (E2-3): the client row is locked so concurrent
+    # verifications on several challenges cannot exceed the limit.
+    client = db.scalar(select(Client).where(Client.id == client_id).with_for_update())
+    retry_after = _fallback_retry_after(client, datetime.now(timezone.utc))
+    if retry_after is not None:
+        challenge.status = "blocked"
+        record(
+            db, "verification_refused_fallback_required", subject_id=client_id,
+            detail=challenge.id,
+        )
+        db.commit()
+        raise _fallback_required(retry_after)
     challenge.attempts += 1
-    # Image errors count towards the three-attempt limit, too.
+    # Image errors count towards the three-attempt limits, too.
     try:
         accepted = verify(face, fingerprint, template, cipher)
-    except HTTPException:
-        if challenge.attempts >= MAX_ATTEMPTS:
-            challenge.status = "blocked"
-            record(
-                db, "challenge_blocked", subject_id=client_id,
-                detail=challenge.id,
-            )
+    except HTTPException as exc:
+        _register_failure(db, client, challenge, count_client=_counts_against_client(exc))
         db.commit()
         raise
     if not accepted:
-        if challenge.attempts >= MAX_ATTEMPTS:
-            challenge.status = "blocked"
         record(
             db, "verification_rejected", subject_id=client_id,
             detail=challenge.id,
         )
+        _register_failure(db, client, challenge)
         db.commit()
         return "", "rejected", False
+    client.failed_verifications = 0
+    client.last_failed_at = None
     challenge.status = "verified"
     totp_required = challenge.amount >= TOTP_THRESHOLD
     session = AuthSession(
