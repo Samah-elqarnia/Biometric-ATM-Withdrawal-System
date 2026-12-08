@@ -49,6 +49,16 @@ session, clé d'idempotence, DAB). Un montant modifié en transit est refusé en
 chiffré (AES-256-GCM, enveloppe `BTM1`) et n'est jamais relu en clair par une
 route.
 
+**`verification_id` = `session_id`** : la valeur `verification_id` renvoyée par
+`/verify` (décision `accepted`) est celle à envoyer comme `session_id` à
+`/auth/totp/verify` puis à `/withdrawals/authorize` (et dans la signature de
+transaction). Elle vaut `null` quand la décision est `rejected`.
+
+**Montants** : dans toutes les réponses (`/auth/challenge`, `/withdrawals/*`,
+`/clients*`), un montant est une **chaîne à 2 décimales** (`"1000.00"`), y
+compris lors d'un rejeu idempotent. Les requêtes acceptent toujours un nombre ou
+une chaîne (au plus 2 décimales).
+
 ## Second facteur
 
 `verify` renvoie `totp_required=true` quand le montant atteint
@@ -92,6 +102,10 @@ Toutes les erreurs ont **une seule forme** (`backend/app/errors.py`) :
 - Route inconnue (404 `not_found`), mauvaise méthode (405 `method_not_allowed`,
   avec `Allow`) et erreur interne inattendue (500 `internal_error`, sans détail)
   suivent la même forme.
+- CORS (`CORS_ORIGINS`, facultatif) : un 500 inattendu (`internal_error`) revient
+  **sans** `Access-Control-Allow-Origin` (`ServerErrorMiddleware` est à l'extérieur
+  de CORS) ; en développement multi-origine, le navigateur affiche alors une erreur
+  CORS. Le déploiement nginx, en même origine, n'est pas concerné.
 - `docs/openapi.json` reste généré automatiquement ; le schéma
   `HTTPValidationError` y est ajusté (`errors.py`) pour décrire cette forme réelle
   des 422 (`detail` objet, `errors` sans `input` ni `ctx`).
@@ -115,8 +129,10 @@ renommés, le frontend doit les comparer tels quels.
 ## Limite d'essais biométriques par client
 
 - Au plus `CLIENT_MAX_FAILED_VERIFICATIONS` (3) échecs biométriques par **client**,
-  tous défis confondus, depuis le dernier succès. Une image refusée compte comme un
-  échec. Un succès remet le compteur à zéro.
+  tous défis confondus, depuis le dernier succès. Une erreur de capture
+  (`INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `FINGERPRINT_UNREADABLE`)
+  compte comme un échec ; une erreur côté serveur (`TEMPLATE_INTEGRITY`,
+  `SECRET_INTEGRITY`, `MODEL_ERROR`, 5xx…) ne compte pas. Un succès remet le compteur à zéro.
 - Le seuil atteint : le défi en cours passe à `blocked`, puis `/auth/challenge` (et
   `/verify` sur un défi encore ouvert) répond
   `429 {"detail":{"code":"fallback_required","message":"Too many failed attempts: please visit a branch"}}`
@@ -151,7 +167,8 @@ renommés, le frontend doit les comparer tels quels.
 1. `POST /auth/login` (agent) → JWT.
 2. `POST /enroll` (agent, JWT) → `client_id` + `totp_uri` remis au client.
 3. `POST /auth/challenge` (DAB signé) → défi lié client/compte/montant/DAB.
-4. `POST /verify` (DAB signé) → décision + `verification_id` (+ `totp_required`).
+4. `POST /verify` (DAB signé) → décision + `verification_id` (+ `totp_required`) ;
+   `verification_id` sert ensuite de `session_id`.
 5. Si nécessaire : `POST /auth/totp/verify` (DAB signé) avec le code.
 6. `POST /withdrawals/authorize` (DAB signé + `X-Transaction-Signature`) →
    débit unique ; rejouer la même clé renvoie la même transaction.
