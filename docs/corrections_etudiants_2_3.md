@@ -19,6 +19,52 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
 
 ---
 
+## Sommaire
+
+| Groupe | Audit | Titre | Commit suggéré | À valider par |
+|---|---|---|---|---|
+| G1 | B2 / E2-2, E2-8 | Identifiants du compte et du gabarit, historique paginé | `fix(backend): expose account/template ids and paginated history on client file (B2, E2-8)` (**déjà commité : `60a952b`**) | Étudiant 2 |
+| G2 | E2-4 | Solde initial fictif (`DEMO_INITIAL_BALANCE`) | `fix(backend): configurable fictional opening balance at enrollment (E2-4, DEMO_INITIAL_BALANCE)` | Étudiant 2 |
+| G3 | E2-5 | Format d'erreur unique `{code, message}` | `fix(backend): single {code, message} error format for every API error (E2-5)` | Étudiant 2 (information à l'étudiant 3) |
+| G4 | E2-6, E2-7 | Retraits refusés journalisés ; pseudonyme hors du journal | `fix(backend): audit refused withdrawals and keep pseudonym out of audit events (E2-6, E2-7)` | Étudiants 2 et 3 |
+| G5 | E2-3 (+ E3-4) | 3 échecs biométriques par client, puis secours | `fix(backend): limit biometric failures per client and direct to branch fallback (E2-3)` | Étudiants 2 et 3 |
+| G6 | E2-11, E2-12, E2-16, E2-1 | Montants à 2 décimales, CORS facultatif, documentation | `fix(backend): 2-decimal amounts, optional CORS without ATM headers, doc fixes (E2-11, E2-12, E2-16, E2-1)` | Étudiant 2 (et 4) |
+| G7 | E3-3 | Seuls les échecs comptent dans le quota par IP, `Retry-After` | `fix(securite): count only failed logins in the IP rate limiter and send Retry-After (E3-3)` | Étudiant 3 |
+| G8 | E3-2 | Rôle auditeur et routes branchées sur la matrice | `fix(securite): add auditor role and wire routes to the permission matrix (E3-2)` | Étudiant 3 |
+| G9 | E3-7, E3-8, E3-13 | 503 sans clés, QR TOTP sans CNIE, erreurs DAB uniformes, nom d'événement | `fix(securite): 503 on missing keys, TOTP label without CNIE, uniform ATM auth errors, event naming (E3-7, E3-8, E3-13)` | Étudiant 3 |
+| G10 | E3-6 | `/auth/logout` avec révocation, `/auth/me` | `fix(securite): add /auth/logout with token revocation and /auth/me (E3-6)` | Étudiant 3 |
+| G11 | E3-5 | Signature du corps des requêtes DAB | **non corrigé** (aucun commit) | Étudiant 3 (+ étudiant 4) |
+| G12 | E3-11, E3-10, E4-1 | Textes signés documentés, `SECURITY_HMAC_KEY` réservée, `.env.example`, rapport 03 | `fix(securite): document ATM canonical strings and reserved SECURITY_HMAC_KEY (E3-11, E3-10)` | Étudiant 3 |
+| — | — | Consolidation de ce document et de `AUDIT.md` | `docs: consolidate student 2/3 corrections and update audit status` | Étudiant 4 |
+
+## Ordre d'application des patches
+
+Les patches sont des différences entre instantanés successifs du dépôt (`snap/G(n-1)` →
+`snap/Gn`). Ils s'appliquent **dans l'ordre**, un commit par groupe, à partir du commit
+`60a952b` (G1, déjà fait), sur un arbre propre, depuis la racine du dépôt :
+
+```bash
+git apply --index G2.patch   && git commit -m "fix(backend): configurable fictional opening balance at enrollment (E2-4, DEMO_INITIAL_BALANCE)"
+git apply --index G3.patch   && git commit -m "fix(backend): single {code, message} error format for every API error (E2-5)"
+# ... G4 à G10, puis G12a_doc.patch, chacun avec son message (sommaire ci-dessus)
+git apply G12b_consolidation.patch   # AUDIT.md n'est pas suivi par Git : pas de --index
+git add docs/corrections_etudiants_2_3.md AUDIT.md && git commit -m "docs: consolidate student 2/3 corrections and update audit status"
+```
+
+- Chaque patch contient la mise à jour de ce document pour son groupe.
+- La séquence G2 → G10 a été rejouée avec `git apply --index` sur une copie jetable de
+  `60a952b` : le résultat est identique à l'arbre final.
+- Après G5 et après G10, il faut lancer `alembic upgrade head` (migrations 0003 et 0004).
+
+Nombre de tests à la fin de chaque groupe (suite complète biométrie + backend + sécurité,
+SQLite ; relancée sur chaque instantané) :
+
+| Avant | G1 | G2 | G3 | G4 | G5 | G6 | G7 | G8 | G9 | G10 | G11 | G12 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 102 (+1 ignoré) | 110 | 126 | 134 | 139 (+2) | 161 | 171 | 185 | 194 | 210 | 217 | — | 221 (+2 ignorés) |
+
+---
+
 ## G1. B2 (E2-2) et E2-8 : identifiants du compte et du gabarit dans la fiche client, historique paginé
 
 - **Identifiants de l'audit** : B2 / E2-2 (bloquant), E2-8 (important).
@@ -709,12 +755,18 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
 - **Fichiers modifiés** :
   - `security/errors.py`, `security/authentication/atm_auth.py` ;
   - `backend/app/errors.py`, `backend/app/security_boundary.py`, `backend/app/routers/auth.py` ;
+  - `backend/app/routers/audit.py` (retouche : 503 sur `/audit/integrity` sans clé) ;
   - `backend/app/services/enrollment_service.py`, `backend/app/services/withdrawal_service.py` ;
   - tests : `backend/app/tests/test_missing_keys.py` (nouveau), `test_enrollment.py`,
-    `test_security_flow.py`, `test_audit_events.py`, `security/tests/test_atm_auth.py`,
-    `security/tests/test_audit_chain.py` ;
-  - `docs/api.md`, `security/README.md`.
-  - `docs/openapi.json` régénéré : identique (aucun schéma ne change).
+    `test_security_flow.py`, `test_audit_events.py`,
+    `backend/app/tests/test_client_attempts.py` (retouche : message générique),
+    `security/tests/test_atm_auth.py`, `security/tests/test_audit_chain.py` ;
+  - `docs/api.md`, `security/README.md`, `docs/corrections_etudiants_2_3.md`.
+  - `docs/openapi.json` a été régénéré mais il est **identique** (aucun schéma ne change) :
+    il est donc **absent** de `patches/G9.patch`.
+  - Vérification (consolidation G12) : un script compare la liste « Fichiers » de chaque
+    section à `grep '^diff' patches/Gn.patch`. Les seuls écarts étaient ceux de G9, corrigés
+    ici ; G1 à G8, G10 et G12 sont conformes.
 
 ### E3-7 : 503 propre quand une clé de sécurité manque
 
@@ -962,18 +1014,247 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
 
 ---
 
-## Points non corrigés (récapitulatif)
+## G11. E3-5 : signature du corps des requêtes DAB (NON CORRIGÉ)
 
-| Point | Groupe | Raison |
-|---|---|---|
-| Lecture de `X-Forwarded-For` pour l'IP réelle du client | G7 (E3-3) | En-tête falsifiable : le lire dans le code permettrait de contourner le limiteur par IP. À la place, uvicorn doit être lancé avec `--proxy-headers --forwarded-allow-ips=<IP du proxy>` (documenté). |
-| Réécriture des anciens événements d'audit qui liaient le pseudonyme au client | G4 (E2-7) | Journal en ajout seul et chaîné par HMAC : les réécrire casserait la chaîne. Recréer la base de démonstration. |
-| Journalisation des refus levés hors des services (rôles séparés dans le routeur, approbation superviseur, signature et authentification du DAB) | G4 (E2-6) | Hors du périmètre du groupe (étudiant 3) ; à traiter avec les groupes sécurité. |
-| Test PostgreSQL de `/verify` concurrents dans le dépôt | G5 (E2-3) | Il demanderait la biométrie et le chiffrement dans des threads ; le reviewer l'a vérifié à part (5 `/verify` simultanés : compteur exact, aucun interblocage). |
-| Schéma OpenAPI des requêtes préalables CORS refusées (400 en texte brut) | G6 (E2-1) | Réponse standard de Starlette, lue seulement par le navigateur ; non modifiée. |
-| E2-9, E2-10, E2-13, E2-14, E2-15, E2-17 | — | Hors de la liste des groupes 1 à 6. |
-| Contrôle bloquant des clés au démarrage du serveur | G9 (E3-7) | Demandé par le coordinateur : les tests et le développement doivent pouvoir importer l'application sans clés. Le refus a lieu à la première opération qui a besoin d'une clé (503 `security_misconfigured`), et la variable manquante est nommée dans le journal du serveur. |
-| Renommage des anciens événements `withdrawal_withdrawal` | G9 | Journal en ajout seul, chaîné par HMAC : les anciens événements gardent leur nom. |
-| Usage unique du jeton d'approbation superviseur | G10 (E3-6) | Hors du périmètre du groupe, à la demande du coordinateur. Le jeton reste réutilisable pendant 120 s, mais seulement pour la **même** opération exacte (empreinte liée au client, au compte, au montant, à la clé d'idempotence et à la vérification CNIE). Le rejeu est neutralisé par l'idempotence du retrait de secours. |
-| `alembic check` signale `audit_events.sequence` (nullable) | G10 | Différence antérieure au groupe, dans la migration 0002, qui ne doit pas être modifiée. Une migration dédiée pourrait l'aligner plus tard. |
-| Un compte **inactif** avec le **bon** mot de passe répond « Account is not active » (401), ce qui révèle que le compte existe et que le mot de passe est juste | G7 (suggestion de la relecture) | Comportement antérieur aux corrections, qui relève de l'étudiant 3 : répondre « Invalid credentials » dans ce cas aussi. |
+- **Audit** : E3-5. La signature `X-ATM-Signature` ne couvre ni le corps ni la chaîne de
+  requête : un corps modifié après signature est accepté sur `/auth/challenge`. Au débit,
+  le montant reste protégé par `X-Transaction-Signature`.
+- **Non corrigé.** Changer la chaîne canonique casserait tous les DAB tant que le signeur
+  (`deploy/atm-signer/`, étudiant 4, phase 2) n'existe pas. Ce signeur doit être livré en
+  même temps, avec la validation de l'utilisateur.
+- **Correction attendue** : ajouter le SHA-256 hexadécimal du corps brut et la chaîne de
+  requête à la chaîne canonique de `security/authentication/atm_auth.py`. Il faut mettre à
+  jour en même temps le signeur, `docs/api.md`, `security/README.md` et
+  `security/tests/test_documented_examples.py`.
+- **À renvoyer à l'étudiant 3**, avec l'étudiant 4 pour le signeur.
+
+---
+
+## G12. E3-11, E3-10, E4-1 : textes signés documentés, `SECURITY_HMAC_KEY` réservée, `.env.example`, rapport 03
+
+- **Audit** :
+  - E3-11 : chaîne signée écrite avec `|` et règle des 2 décimales non documentée ;
+  - E3-10 : `SECURITY_HMAC_KEY` exigée mais jamais utilisée ;
+  - E4-1 : `SEED_ATM_ID` absente de `.env.example` ;
+  - corrections factuelles du rapport de l'étudiant 3.
+- **Fichiers modifiés** :
+  - `docs/api.md`, `security/README.md` ;
+  - `.env.example` ;
+  - `docs/rapport/03_securite_conformite/README.md` ;
+  - nouveau : `security/tests/test_documented_examples.py`.
+- **Ce qui a changé** :
+  - **Textes canoniques (E3-11)**. Une nouvelle section, « Textes canoniques signés par le
+    DAB », a le même contenu dans `docs/api.md` et dans `security/README.md` :
+    - requête : `atm_id\ntimestamp\nnonce\nMÉTHODE\nchemin`, signé directement en
+      HMAC-SHA256 hexadécimal ;
+    - transaction : `withdrawal` puis les champs triés `nom=valeur` séparés par `\n`. On
+      calcule son SHA-256 hexadécimal, puis le HMAC-SHA256 hexadécimal de cette chaîne avec
+      la clé du DAB. Le montant est **toujours à 2 décimales** : `300` signé donne
+      `422 integrity_failure`, `300.00` donne 200 ;
+    - un exemple complet : identifiants fixes, texte, empreinte `7a57f7ee…0e75e`,
+      `X-Transaction-Signature` `681d1534…9fecc`, et un `X-ATM-Signature` `a0f43aa6…0723c`
+      pour `POST /withdrawals/authorize`.
+
+    Ces valeurs ont été **calculées avec le code** (`canonical_payload`,
+    `transaction_digest`, `sign_digest`, `canonical_request`, `sign_request`), pas à la
+    main. Dans `security/README.md`, la ligne de `atm_auth.py` n'écrit plus le séparateur
+    `|`.
+  - **`SECURITY_HMAC_KEY` (E3-10)**. Le grep le confirme : seule
+    `security.config.security_hmac_key()` la lit, et aucun code de production n'appelle cette
+    fonction. Il n'y a aucun contrôle au démarrage, donc elle n'est pas exigée. Elle est
+    documentée comme « réservée, non utilisée actuellement » dans `.env.example`
+    (commentaire) et dans `security/README.md`. La fonction et les `conftest.py` sont
+    conservés.
+  - **`.env.example` (E4-1)** :
+    - `SEED_ATM_ID` est ajoutée, avec un commentaire : identifiant fixe du DAB de
+      démonstration, à reprendre comme clé de `ATM_KEYS` ;
+    - un récapitulatif des variables ajoutées par les groupes : `DEMO_INITIAL_BALANCE` (G2),
+      `CORS_ORIGINS` (G6), `CLIENT_MAX_FAILED_VERIFICATIONS` et
+      `CLIENT_FAILED_WINDOW_SECONDS` (G5), avec le 500 générique et les migrations 0003 et
+      0004.
+
+    - **retouche** : un commentaire, sans valeur, cite les anciens alias encore lus en repli
+      par `security/config.py` : `TEMPLATE_ENCRYPTION_KEY` (seulement si
+      `TEMPLATE_ENCRYPTION_KEYS` est vide) et `ACTIVE_TEMPLATE_KEY_VERSION` (seulement si
+      `TEMPLATE_KEY_VERSION` est vide).
+
+    Aucune valeur secrète : seuls des paramètres publics et des espaces réservés comme
+    `CHOOSE_LOCAL_PASSWORD` et `REPLACE_WITH_BASE64_32_BYTES`.
+  - **`docs/api.md`, section « Codes » (retouche)** : vérifiée dans le code.
+    - 401 couvre aussi un compte du personnel inactif, un jeton révoqué et un DAB inconnu.
+    - 403 précise « compte **bancaire** ou DAB inactif ».
+    - La mention fausse « 404 DAB inconnu » est retirée : un DAB inconnu reçoit 401 (G9), et
+      un DAB présent dans `ATM_KEYS` mais absent de la base reçoit 403.
+    - `security/README.md` ne contenait pas l'affirmation « compte inactif → 403 ».
+  - **Rapport de l'étudiant 3** (`docs/rapport/03_securite_conformite/README.md`) :
+    corrections factuelles et minimales, sans réécriture. Chaque modification est listée
+    ci-dessous ; les numéros de ligne sont ceux d'avant la modification.
+
+    | Ligne(s) | Avant | Après | Source |
+    |---|---|---|---|
+    | 32 (M2) | chaîne `atm_id\|timestamp\|…` | `atm_id\ntimestamp\nnonce\nMÉTHODE\nchemin` (sauts de ligne), DAB inconnu et signature fausse : même erreur | E3-11, G9 |
+    | 35 (M5) | « Traité (pas de révocation par `jti`) » | révocation par `jti` via `/auth/logout`, preuve `test_logout.py`, « Traité » | G10 |
+    | 36 (M6) | preuve `test_rbac.py` (403 par rôle) | + `backend/app/tests/test_rbac_http.py` (403 HTTP par rôle et par route) | G8 |
+    | 39 (M9) | 5 tentatives par compte | + quota par IP qui ne compte que les échecs, `429` + `Retry-After` | G7 |
+    | 52 (Personnel) | JWT | + `/auth/me` et `/auth/logout` (révocation du `jti`) | G10 |
+    | 53 (DAB) | chaîne avec `\|` | chaîne avec sauts de ligne ; même 401 pour un DAB inconnu ou une signature fausse | E3-11, G9 |
+    | 61 | 5 tentatives par compte | + « le quota par IP ne compte que les échecs » | G7 |
+    | 65-67 (§4) | « Trois rôles : agent, supervisor, admin » | quatre rôles avec `auditor` ; seul l'auditeur lit le journal ; l'admin n'a que `/metrics` ; routes branchées sur la matrice | G8 |
+    | 93-94 (§6) | trois tentatives par défi | + au plus 3 échecs par client, puis `429 fallback_required` | G5 |
+    | 188 (§12) | preuve `test_rbac.py` (403 par rôle) | + `test_rbac_http.py` | G8 |
+    | 201 (§12) | « 16 routes » | « 19 chemins, 20 opérations », comptés dans `docs/openapi.json` actuel | G1, G10 |
+    | 255-256 (§14) | « pas de liste par `jti` » | `/auth/logout` révoque le `jti` (table `revoked_tokens`) ; le jeton d'approbation reste réutilisable 120 s pour la même opération | G10 |
+    | 272-273 (§15) | « 16 routes », codes d'erreur | « 19 chemins, 20 opérations », format unique `{"detail":{"code","message"}}` | G3, G10 |
+    | 288 (§15) | `429`, `503 (clés absentes)` | `429` avec `fallback_required`, `503 security_misconfigured` sans nom de variable | G5, G9 |
+    | 35 (M5), retouche | « compte inactif → 403 » | « compte inactif → 401 » : `get_actor` répond 401 « Staff account is not active » (vérifié dans `security_boundary.py`) | relecture G12 |
+    | 191 (§12, DAB), retouche | « Implémenté et testé » | implémenté et testé pour l'identité, la méthode et le chemin ; **partiellement implémenté** pour l'intégrité de la requête (corps non signé, voir §14) | E3-5, relecture G12 |
+    | §14, retouche | — | nouvelle limite connue « Signature de la requête DAB (E3-5) » : corps et chaîne de requête non signés ; montant protégé au débit par `X-Transaction-Signature` ; correction liée au signeur (phase 2) | E3-5, relecture G12 |
+
+    **Non modifiée, seulement signalée** : la ligne 192 (§12, TLS) cite `deploy/` comme
+    preuve alors que ce dossier n'existe pas encore. Il sera livré par l'utilisateur
+    (étudiant 4) en phase 2 ; la ligne sera juste à ce moment-là.
+- **Comment tester** :
+  - `security/tests/test_documented_examples.py` (4 tests) :
+    - le texte canonique, l'empreinte et les deux signatures sont recalculés avec le code ;
+    - `"300"` signé donne une autre empreinte ;
+    - chaque valeur apparaît mot pour mot dans `docs/api.md` et dans `security/README.md` ;
+    - l'ancien séparateur `|` a disparu.
+  - Suite complète : **221 passed, 2 skipped**. PostgreSQL : 2 passed. `docs/openapi.json` est
+    inchangé.
+- **Commit suggéré** (corrections de documentation et test d'exemple) :
+  ```
+  fix(securite): document ATM canonical strings and reserved SECURITY_HMAC_KEY (E3-11, E3-10)
+  ```
+  La consolidation de ce document et de `AUDIT.md` fait l'objet d'un commit séparé :
+  ```
+  docs: consolidate student 2/3 corrections and update audit status
+  ```
+- **À valider par l'étudiant 3** (documentation et rapport 03). L'étudiant 4 est concerné
+  pour `.env.example`.
+
+---
+
+## Non corrigé (tableau final)
+
+| Identifiant | Ce qui n'est pas fait | Raison | À renvoyer à |
+|---|---|---|---|
+| E3-5 (G11) | Signature du corps et de la chaîne de requête du DAB | Exige de mettre à jour en même temps le signeur `deploy/atm-signer/`, qui n'existe pas encore (phase 2, validation de l'utilisateur). Correction attendue : ajouter le SHA-256 du corps et la chaîne de requête à la chaîne canonique d'`atm_auth.py`, en même temps que le signeur. | Étudiant 3 (+ étudiant 4 pour le signeur) |
+| E3-3 (G7) | Lecture de `X-Forwarded-For` dans le code | En-tête falsifiable : le lire permettrait de contourner le limiteur par IP. uvicorn doit être lancé avec `--proxy-headers --forwarded-allow-ips=<IP du proxy>` (documenté). | Étudiant 4 (configuration nginx/uvicorn) |
+| E3-6 (G10) | Usage unique du jeton d'approbation superviseur | Hors du périmètre du groupe, à la demande du coordinateur. Le jeton reste réutilisable 120 s, mais seulement pour la **même** opération exacte. Le rejeu est neutralisé par l'idempotence du retrait de secours. | Étudiant 3 |
+| E3-7 (G9) | Contrôle bloquant des clés au démarrage | Les tests et le développement doivent pouvoir importer l'application sans clés. Le refus a lieu à la première opération (503 `security_misconfigured`), et la variable est nommée dans le journal du serveur. | Étudiant 3 (décision) |
+| E2-7 (G4), G9 | Réécriture des anciens événements d'audit : pseudonyme lié au client, ancien nom `withdrawal_withdrawal` | Journal en ajout seul, chaîné par HMAC : les réécrire casserait la chaîne. Recréer la base de démonstration si besoin. | — (information des étudiants 2 et 3) |
+| E2-13 | `alembic check` signale `audit_events.sequence` (nullable) | Écart de la migration 0002, qui ne doit pas être modifiée. Il faudrait une migration dédiée (0005). | Étudiant 2 |
+| E2-9 | Le délai de 120 s du défi couvre aussi le TOTP et le retrait | Hors de la liste des groupes ; à documenter ou à allonger. | Étudiant 2 |
+| E2-10 | Solde et plafond contrôlés seulement au débit | Hors de la liste des groupes. | Étudiant 2 |
+| E2-14 | Identifiants `VARCHAR(36)` au lieu d'`UUID`, pas de `CHECK (balance >= 0)` | Changement de schéma lourd, hors de la liste des groupes ; à justifier dans le rapport. | Étudiant 2 |
+| E2-15 | Révocation qui vide les gabarits sans supprimer la ligne, CNIE révoquée non réenrôlable, `model_version` non mis à jour | Hors de la liste des groupes. | Étudiant 2 |
+| E2-17 | `POST /identify` absent | Route facultative. | Étudiant 2 (à mentionner dans le rapport) |
+| G7 (relecture) | Un compte **inactif** avec le **bon** mot de passe répond « Account is not active » | Révèle que le compte existe et que le mot de passe est juste. Comportement antérieur aux corrections : il faudrait répondre « Invalid credentials ». | Étudiant 3 |
+| E3-13 (partie) | `actor_id` vide pour les événements émis par le DAB (`challenge_issued`, `verification_*`…) | Hors du périmètre demandé en G9 (seuls les messages d'erreur et le nom d'événement l'étaient). | Étudiant 3 |
+| — | Montant dans le `detail` de `challenge_issued` (`<challenge_id>:<montant>`) | Convention du journal antérieure ; pas une donnée biométrique, mais une minimisation possible. | Étudiants 2 et 3 |
+| — | Codes en majuscules (`TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY`, `INVALID_IMAGE`…) à côté des codes en minuscules | Ils viennent tels quels de la biométrie (étudiant 1) et du chiffrement ; les renommer casserait le contrat. Documenté dans `docs/api.md`. | Étudiants 1 et 3 (décision) |
+| E3-9 | TOTP : 5 essais par minute et par session, sans blocage, 429 non journalisé | Hors de la liste des groupes. | Étudiant 3 |
+| E3-12 | `.p12` du DAB et CN du certificat | Périmètre de l'étudiant 4 (`deploy/`, phase 2). | Étudiant 4 |
+| Rapport 03, ligne 192 | `deploy/` cité comme preuve TLS alors qu'il n'existe pas encore | Sera vrai quand l'étudiant 4 livrera `deploy/` (phase 2) ; ligne non modifiée. | Étudiant 4 (puis l'étudiant 3 relit) |
+| G4 (E2-6) | Journalisation des refus levés hors des services (rôles séparés dans le routeur, approbation superviseur, authentification du DAB) | Hors du périmètre du groupe. | Étudiant 3 |
+| G5 (E2-3) | Test PostgreSQL de `/verify` concurrents dans le dépôt | Il demanderait la biométrie et le chiffrement dans des threads ; vérifié à part par la relecture. | Étudiant 2 (facultatif) |
+| G6 (E2-1) | Schéma OpenAPI des requêtes préalables CORS refusées (400 en texte brut) | Réponse standard de Starlette, lue seulement par le navigateur. | — |
+| G6 (E2-1), G3 | Un **500 inattendu** revient **sans en-tête CORS** en développement multi-origine | Le gestionnaire des exceptions non prévues est exécuté par `ServerErrorMiddleware`, à l'extérieur de `CORSMiddleware` (comportement de Starlette) : le navigateur voit une erreur CORS au lieu du 500. Sans effet avec la même origine (nginx ou proxy de Vite). | Étudiant 4 (utiliser la même origine) ; étudiant 2 si besoin |
+| E1-1 à E1-13 | Tout `biometrics/` (étudiant 1), listé seulement : E1-1 embedding 32×32 et détecteur non réel ; E1-2 pas d'erreur « plusieurs visages » ; E1-3 pas de minuties ; E1-4 clés obsolètes dans `metrics.json` ; E1-5 rapports et ROC obsolètes ; E1-6 `run_experiments.py` écrase `metrics.json` ; E1-7 association Olivetti/SOCOFing à préciser ; E1-8 évaluation synthétique ; E1-9 pas de chemin de modèle ; E1-10 démo sans `pip install -e .` ; E1-11 démo sans imposteur ; E1-12 image > 4096 px → mauvais code ; E1-13 normalisation inutilisée, dépendances non déclarées | `biometrics/` est hors du périmètre de ces corrections (interdiction d'y toucher). | Étudiant 1 |
+
+---
+
+## Ce que chaque étudiant doit relire
+
+### Étudiant 2 (backend) : G1 à G6, plus les parties backend de G8 à G10
+
+- **Fichiers clés** :
+  - `backend/app/schemas/client.py`, `backend/app/routers/clients.py` (G1) ;
+  - `backend/app/config.py`, `backend/app/services/enrollment_service.py` (G2, G5) ;
+  - `backend/app/errors.py` (G3, G9) ;
+  - `backend/app/services/withdrawal_service.py`, `fallback_service.py`,
+    `lifecycle_service.py` (G4, G5, G9) ;
+  - `backend/alembic/versions/0003_client_failed_verifications.py` (G5) et
+    `0004_revoked_tokens.py` (G10) ;
+  - `backend/app/cors.py`, `backend/app/schemas/withdrawal.py`,
+    `backend/app/schemas/verification.py` (G6) ;
+  - les routeurs branchés sur `require(permission)` (G8) ;
+  - `backend/seed.py` (`auditor1`, G8).
+- **Points de jugement** :
+  - champs exposés dans la fiche client et pagination (G1) ;
+  - 500 générique pour un `DEMO_INITIAL_BALANCE` invalide (G2, retouche G9) ;
+  - table message → code et codes conservés en majuscules (G3) ;
+  - convention `subject_id` = client et refus journalisés dans une transaction séparée
+    (G4) ;
+  - compteur par client, fenêtre, erreurs serveur non comptées, `Retry-After` (G5) ;
+  - montants en chaînes à 2 décimales et CORS facultatif (G6) ;
+  - nom `withdrawal_executed` (G9).
+
+### Étudiant 3 (sécurité) : G7 à G12, plus les parties sécurité de G4 et G5
+
+- **Fichiers clés** :
+  - `security/rate_limiting/limiter.py` et `/auth/login` dans
+    `backend/app/routers/auth.py` (G7, G9, G10) ;
+  - `security/authorization/roles.py`, `permissions.py`,
+    `backend/app/security_boundary.py` (G8, G9, G10) ;
+  - `security/errors.py`, `security/authentication/atm_auth.py` (G9) ;
+  - `backend/app/models/security.py` (`RevokedToken`, G10) ;
+  - `security/README.md`, `docs/api.md`, `docs/rapport/03_securite_conformite/README.md`
+    (G12).
+- **Points de jugement** :
+  - réservation puis remboursement du quota de connexion, et `X-Forwarded-For` non lu (G7) ;
+  - matrice des quatre rôles : l'admin perd le journal ; liste d'exceptions du test de
+    dérive (G8, G10) ;
+  - code `security_misconfigured` conservé, message générique, pas de contrôle au
+    démarrage (G9) ;
+  - libellé TOTP = `client_id` (G9) ;
+  - ordre des contrôles du DAB et HMAC factice (G9) ;
+  - révocation en base, `expires_at` en ISO 8601 (G10) ;
+  - E3-5 laissé ouvert (G11) ;
+  - `SECURITY_HMAC_KEY` réservée (G12) ;
+  - les 14 corrections du rapport 03 (G12).
+
+### Étudiant 1 (biométrie)
+
+Rien n'a été modifié dans `biometrics/`. Restent à traiter E1-1 à E1-13 (voir le tableau
+« Non corrigé » et `AUDIT.md` §2).
+
+---
+
+## Pour l'étudiant 4 (frontend) : conséquences de toutes les corrections
+
+- **Rôles** (G8) : `/auth/login` peut renvoyer `role = "auditor"`. Le journal (`/audit/*`)
+  n'est lisible que par l'auditeur ; l'admin n'a que `/metrics`. Le seed crée `auditor1`.
+- **Session** (G10) : appeler `GET /auth/me` au chargement pour connaître l'utilisateur et
+  son rôle, et `POST /auth/logout` à la déconnexion. Ensuite, le jeton reçoit 401 partout
+  et doit être oublié.
+- **Erreurs** (G3) : une seule forme, `{"detail":{"code","message"}}`, et
+  `{"detail":{"code":"validation_error","message","errors":[…]}}` pour les 422 de
+  validation. Comparer `code`, jamais `message`.
+- **Limite biométrique** (G5) : `429 {"code":"fallback_required"}` avec `Retry-After` sur
+  `/auth/challenge` **et** sur `/verify`. Le DAB doit orienter le client vers l'agence.
+- **Montants** (G6) : toujours des **chaînes à 2 décimales** dans les réponses (`"1000.00"`).
+  Le DAB doit signer `amount=300.00` dans `X-Transaction-Signature` (G12, exemple dans
+  `docs/api.md`).
+- **CORS et 500** : en développement multi-origine (`CORS_ORIGINS`), un 500 inattendu
+  revient **sans en-tête CORS**. Le navigateur affiche alors une erreur CORS au lieu du 500
+  `internal_error` : regarder le journal du serveur. Avec la même origine, ce cas
+  n'existe pas.
+- **CORS** (G6) : facultatif, via `CORS_ORIGINS`. Avec la même origine (nginx ou proxy de
+  Vite), rien à configurer. Les en-têtes `X-ATM-*` et `X-Transaction-Signature` ne sont
+  **jamais** autorisés depuis le navigateur : ils doivent être produits par le signeur.
+- **503** (G9) : `security_misconfigured`, message « Security service is not configured »
+  (clés absentes) ; 500 `server_misconfigured`, message « Server misconfiguration »
+  (réglage invalide). Afficher une erreur de service, pas une erreur de saisie.
+- **DAB** (G9) : un identifiant inconnu et une signature fausse donnent tous deux 401
+  « Invalid ATM authentication ».
+- **TOTP** (G9) : le libellé du QR est le `client_id`, plus la CNIE.
+- **Fiche client** (G1) : `account_id`, `template_id`, solde, plafond et historique paginé
+  (`GET /clients/{id}/transactions`).
+- **Démonstration** (G2) : `DEMO_INITIAL_BALANCE=5000.00` donne un solde fictif aux clients
+  enrôlés depuis l'interface. `SEED_ATM_ID` doit être la clé utilisée dans `ATM_KEYS`
+  (G12).
+- **Base** : `alembic upgrade head` est **obligatoire** (migrations 0003 en G5 et 0004 en
+  G10) avant de lancer le backend corrigé.
+- **Événements** (G4, G9, G10) : `withdrawal_refused`, `withdrawal_executed` (l'ancien
+  `withdrawal_withdrawal` reste dans une base existante) et `staff_logout`.
