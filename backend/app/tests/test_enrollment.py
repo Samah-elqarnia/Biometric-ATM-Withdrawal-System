@@ -1,4 +1,11 @@
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import select
+
+from backend.app.config import demo_initial_balance
 from backend.app.main import app
+from backend.app.models import Account
 from backend.app.security_boundary import get_actor
 from biometrics.evaluation.experiments import generate_capture
 
@@ -58,3 +65,51 @@ def test_fail_closed_without_staff_auth(context):
     result = context["http"].post("/enroll", data=_data(), files=_files())
     assert result.status_code == 401
     assert result.headers.get("www-authenticate") == "Bearer"
+
+
+def _balance_after_enrollment(context, cnie):
+    result = context["http"].post("/enroll", data=_data(cnie), files=_files())
+    assert result.status_code == 201, result.text
+    return context["http"].get(f"/clients/{result.json()['client_id']}").json()
+
+
+def test_demo_initial_balance_defaults_to_zero(context, monkeypatch):
+    monkeypatch.delenv("DEMO_INITIAL_BALANCE", raising=False)
+    body = _balance_after_enrollment(context, "TEST-BAL0")
+    assert body["balance"] == "0.00"
+    assert body["daily_limit"] == "2000.00"
+
+
+def test_demo_initial_balance_is_applied(context, monkeypatch):
+    monkeypatch.setenv("DEMO_INITIAL_BALANCE", "5000")
+    body = _balance_after_enrollment(context, "TEST-BAL5")
+    assert body["balance"] == "5000.00"
+    assert body["daily_limit"] == "2000.00"
+    account = context["db"].scalar(select(Account).where(Account.id == body["account_id"]))
+    assert account.balance == Decimal("5000.00")
+
+
+@pytest.mark.parametrize(
+    "value", ["abc", "-1", "10.005", "NaN", "Infinity", "1e13", "5 000"],
+)
+def test_invalid_demo_initial_balance_refuses_enrollment(
+    context, monkeypatch, caplog, value,
+):
+    monkeypatch.setenv("DEMO_INITIAL_BALANCE", value)
+    http = context["http"]
+    result = http.post("/enroll", data=_data("TEST-BADBAL"), files=_files())
+    assert result.status_code == 500
+    assert "DEMO_INITIAL_BALANCE" in result.json()["detail"]
+    assert http.get("/clients").json() == []  # nothing half-written
+    assert "invalid DEMO_INITIAL_BALANCE" in caplog.text
+    assert value not in caplog.text  # the rejected value is never logged
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("", "0.00"), ("0", "0.00"), ("-0", "0.00"), ("-0.00", "0.00"), ("5000.00", "5000.00"), ("12.5", "12.50"),
+     ("999999999999.99", "999999999999.99")],
+)
+def test_demo_initial_balance_parsing(monkeypatch, value, expected):
+    monkeypatch.setenv("DEMO_INITIAL_BALANCE", value)
+    assert str(demo_initial_balance()) == expected

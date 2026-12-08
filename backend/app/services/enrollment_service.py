@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
@@ -7,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from backend.app.config import demo_initial_balance
 from backend.app.models import (
     Account, BiometricTemplate, Client, SubjectLink, TotpSecret,
 )
@@ -15,6 +17,8 @@ from backend.app.services.biometric_service import templates
 from backend.app.services.template_cipher import TemplateCipher, encrypt_client_secret
 from biometrics.config import MODEL_VERSION
 from security.totp.totp_service import generate_secret, provisioning_uri
+
+logger = logging.getLogger(__name__)
 
 
 def enroll(
@@ -27,6 +31,13 @@ def enroll(
     Returns the client and its ``otpauth://`` provisioning URI, which is shown
     once and never stored in clear text.
     """
+    try:
+        # Validated first so a misconfiguration never leaves a half-done enrollment.
+        opening_balance = demo_initial_balance()
+    except ValueError as exc:
+        # The rejected value itself is never logged.
+        logger.error("Enrollment refused: invalid DEMO_INITIAL_BALANCE setting")
+        raise HTTPException(500, f"Server misconfiguration: {exc}") from exc
     if not consent:
         raise HTTPException(422, "Explicit consent is required")
     cnie = cnie.strip().upper()
@@ -53,7 +64,7 @@ def enroll(
     ))
     db.add(Account(
         client_id=client.id, account_number=f"DEMO-{uuid4().hex[:16].upper()}",
-        balance=Decimal("0.00"), daily_limit=Decimal("2000.00"),
+        balance=opening_balance, daily_limit=Decimal("2000.00"),
     ))
     totp_secret = generate_secret()
     ciphertext, key_version = encrypt_client_secret(client.id, totp_secret.encode("ascii"))
