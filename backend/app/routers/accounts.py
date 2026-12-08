@@ -13,7 +13,7 @@ def suspend(
     account_id: str, db: Session = Depends(get_db),
     actor: Actor = Depends(require_supervisor),
 ) -> dict:
-    account_status(db, account_id, "suspended")
+    account_status(db, account_id, "suspended", actor_id=actor.id)
     return {"status": "suspended"}
 
 
@@ -22,5 +22,5 @@ def reactivate(
     account_id: str, db: Session = Depends(get_db),
     actor: Actor = Depends(require_supervisor),
 ) -> dict:
-    account_status(db, account_id, "active")
+    account_status(db, account_id, "active", actor_id=actor.id)
     return {"status": "active"}

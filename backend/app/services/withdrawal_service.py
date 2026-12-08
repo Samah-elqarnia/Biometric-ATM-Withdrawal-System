@@ -11,10 +11,11 @@ from backend.app.config import (
     CHALLENGE_TTL_SECONDS, MAX_ATTEMPTS, SESSION_TTL_SECONDS, TOTP_THRESHOLD,
 )
 from backend.app.models import (
-    Account, AtmDevice, AuditEvent, AuthChallenge, AuthSession,
+    Account, AtmDevice, AuthChallenge, AuthSession,
     BiometricTemplate, Client, SubjectLink, Transaction,
 )
 from backend.app.services.account_service import check_funds_and_limits, require_active
+from backend.app.services.audit_service import record
 from backend.app.services.biometric_service import verify
 from backend.app.services.template_cipher import TemplateCipher
 
@@ -61,6 +62,11 @@ def create_challenge(
         expires_at=datetime.now(timezone.utc) + timedelta(seconds=CHALLENGE_TTL_SECONDS),
     )
     db.add(challenge)
+    db.flush()
+    record(
+        db, "challenge_issued", subject_id=client.id,
+        detail=f"{challenge.id}:{amount:.2f}",
+    )
     db.commit()
     return challenge
 
@@ -85,19 +91,23 @@ def verify_challenge(
     challenge.attempts += 1
     # Image errors count towards the three-attempt limit, too.
     try:
-        accepted = verify(
-            face, fingerprint, template.face_template, template.fingerprint_template,
-            cipher,
-        )
+        accepted = verify(face, fingerprint, template, cipher)
     except HTTPException:
         if challenge.attempts >= MAX_ATTEMPTS:
             challenge.status = "blocked"
+            record(
+                db, "challenge_blocked", subject_id=template.subject_id,
+                detail=challenge.id,
+            )
         db.commit()
         raise
     if not accepted:
         if challenge.attempts >= MAX_ATTEMPTS:
             challenge.status = "blocked"
-        db.add(AuditEvent(event_type="verification_rejected", subject_id=template.subject_id))
+        record(
+            db, "verification_rejected", subject_id=template.subject_id,
+            detail=challenge.id,
+        )
         db.commit()
         return "", "rejected", False
     challenge.status = "verified"
@@ -108,7 +118,11 @@ def verify_challenge(
         expires_at=datetime.now(timezone.utc) + timedelta(seconds=SESSION_TTL_SECONDS),
     )
     db.add(session)
-    db.add(AuditEvent(event_type="verification_accepted", subject_id=template.subject_id))
+    db.flush()
+    record(
+        db, "verification_accepted", subject_id=template.subject_id,
+        detail=session.id,
+    )
     db.commit()
     return session.id, "accepted", totp_required
 
@@ -126,10 +140,11 @@ def debit(
         created_at=datetime.now(timezone.utc),
     )
     db.add(transaction)
-    db.add(AuditEvent(
-        event_type=f"withdrawal_{kind}", subject_id=account.client_id,
+    db.flush()
+    record(
+        db, f"withdrawal_{kind}", subject_id=account.client_id,
         detail=transaction.id,  # never images, biometric scores or secrets
-    ))
+    )
     return transaction
 
 
@@ -169,9 +184,12 @@ def authorize(
         raise HTTPException(409, "Challenge or session already used")
     if not _valid_until(challenge.expires_at) or not _valid_until(session.expires_at):
         raise HTTPException(409, "Challenge or session expired")
-    if session.totp_required:
-        # Student 3 must implement encrypted TOTP and a transaction-bound proof.
-        raise HTTPException(503, "TOTP security not integrated")
+    if session.totp_required and not session.totp_verified:
+        # A biometric acceptance created this session; TOTP must confirm the
+        # same session before money moves. It never replaces a refused biometric.
+        raise HTTPException(
+            403, {"code": "totp_required", "message": "Second-factor verification required"}
+        )
     transaction = debit(
         db, account, amount, key, atm_id=atm_id,
         challenge_id=challenge.id, kind="withdrawal",

@@ -23,7 +23,7 @@ async def update(
 ) -> dict:
     update_template(
         db, template_id, await read_image(face_image),
-        await read_image(fingerprint_image), cipher,
+        await read_image(fingerprint_image), cipher, actor_id=actor.id,
     )
     return {"status": "updated"}
 
@@ -33,5 +33,5 @@ def revoke(
     template_id: str, db: Session = Depends(get_db),
     actor: Actor = Depends(require_supervisor),
 ) -> dict:
-    revoke_template(db, template_id)
+    revoke_template(db, template_id, actor_id=actor.id)
     return {"status": "revoked"}

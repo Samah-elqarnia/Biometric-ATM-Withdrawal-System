@@ -1,0 +1,152 @@
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from backend.app.config import SESSION_TTL_SECONDS
+from backend.app.database.connection import get_db
+from backend.app.models import AuthSession, TotpSecret, User
+from backend.app.schemas.security import (
+    ApprovalIn, ApprovalOut, LoginIn, TokenOut, TotpVerifyIn, TotpVerifyOut,
+)
+from backend.app.security_boundary import (
+    http_error, require_supervisor, get_atm, Actor,
+)
+from backend.app.services.audit_service import record
+from backend.app.services.fallback_service import operation_digest_for
+from backend.app.services.template_cipher import decrypt_client_secret
+from security.authentication.authentication import (
+    issue_access_token, issue_approval_token, needs_rehash, verify_credentials,
+)
+from security.authentication.password_hashing import hash_password
+from security.config import (
+    access_token_ttl_seconds, approval_token_ttl_seconds,
+    login_max_attempts, login_window_seconds,
+)
+from security.errors import ReplayError, SecurityError
+from security.rate_limiting.limiter import RateLimiter
+from security.totp.totp_service import verify_code
+
+router = APIRouter()
+
+LOGIN_LIMITER = RateLimiter(
+    limit=login_max_attempts(), window_seconds=login_window_seconds()
+)
+LOGIN_IP_LIMITER = RateLimiter(limit=login_max_attempts() * 4, window_seconds=login_window_seconds())
+TOTP_LIMITER = RateLimiter(limit=5, window_seconds=60)
+
+
+def _session_valid(session: AuthSession) -> bool:
+    expires_at = session.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at > datetime.now(timezone.utc)
+
+
+@router.post("/auth/login", response_model=TokenOut)
+def login(
+    payload: LoginIn, request: Request, db: Session = Depends(get_db),
+) -> TokenOut:
+    username = payload.username.strip()
+    user_key = f"user:{username.lower()}"
+    client_host = request.client.host if request.client else "unknown"
+    try:
+        LOGIN_IP_LIMITER.hit(f"ip:{client_host}")
+        LOGIN_LIMITER.hit(user_key)
+    except SecurityError as exc:
+        record(db, "staff_login_blocked", detail=username[:60])
+        db.commit()
+        raise http_error(exc) from exc
+
+    user = db.scalar(select(User).where(User.username == username))
+    if not verify_credentials(user.password_hash if user else None, payload.password):
+        record(
+            db, "staff_login_failed", subject_id=user.id if user else None,
+            detail=username[:60],
+        )
+        db.commit()
+        raise HTTPException(
+            401, {"code": "authentication_failed", "message": "Invalid credentials"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if user is None or user.status != "active":
+        record(db, "staff_login_failed", subject_id=user.id if user else None,
+               detail="inactive")
+        db.commit()
+        raise HTTPException(
+            401, {"code": "authentication_failed", "message": "Account is not active"},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if needs_rehash(user.password_hash):
+        user.password_hash = hash_password(payload.password)
+    LOGIN_LIMITER.reset(user_key)
+    record(db, "staff_login", actor_id=user.id, detail=user.role)
+    db.commit()
+    return TokenOut(
+        access_token=issue_access_token(user.id, user.role),
+        role=user.role, expires_in=access_token_ttl_seconds(),
+    )
+
+
+@router.post("/auth/totp/verify", response_model=TotpVerifyOut)
+def totp_verify(
+    payload: TotpVerifyIn,
+    db: Session = Depends(get_db),
+    atm_id: str = Depends(get_atm),
+) -> TotpVerifyOut:
+    try:
+        TOTP_LIMITER.hit(f"session:{payload.session_id}")
+    except SecurityError as exc:
+        raise http_error(exc) from exc
+    session = db.get(AuthSession, payload.session_id)
+    if session is None or session.atm_id != atm_id:
+        raise HTTPException(404, "Verification session not found")
+    if session.status != "verified" or not _session_valid(session):
+        raise HTTPException(409, "Verification session expired or already used")
+    secret_row = db.get(TotpSecret, session.client_id)
+    if secret_row is None:
+        raise HTTPException(403, "No second factor enrolled for this client")
+    secret = decrypt_client_secret(
+        session.client_id, secret_row.ciphertext, secret_row.key_version
+    ).decode("ascii")
+    try:
+        step = verify_code(secret, payload.code, last_used_step=secret_row.last_used_step)
+    except ReplayError as exc:
+        record(db, "totp_replayed", subject_id=session.client_id, detail=session.id)
+        db.commit()
+        raise http_error(exc) from exc
+    except SecurityError as exc:
+        record(db, "totp_failed", subject_id=session.client_id, detail=session.id)
+        db.commit()
+        raise http_error(exc, authenticate=True) from exc
+    secret_row.last_used_step = step
+    session.totp_verified = True
+    record(db, "totp_verified", subject_id=session.client_id, detail=session.id)
+    db.commit()
+    return TotpVerifyOut(session_id=session.id, verified=True)
+
+
+@router.post("/auth/approval", response_model=ApprovalOut)
+def approval(
+    payload: ApprovalIn,
+    db: Session = Depends(get_db),
+    actor: Actor = Depends(require_supervisor),
+) -> ApprovalOut:
+    digest = operation_digest_for(
+        payload.client_id, payload.account_id, payload.amount,
+        payload.idempotency_key, payload.cnie_checked,
+    )
+    record(
+        db, "supervisor_approval_issued", actor_id=actor.id,
+        subject_id=payload.client_id, detail=payload.idempotency_key,
+    )
+    db.commit()
+    return ApprovalOut(
+        approval_token=issue_approval_token(actor.id, digest),
+        operation_digest=digest,
+        expires_in=approval_token_ttl_seconds(),
+    )
+
+
+__all__ = ["router", "SESSION_TTL_SECONDS"]

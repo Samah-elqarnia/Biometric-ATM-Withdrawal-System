@@ -1,12 +1,13 @@
 from fastapi import FastAPI
 
 from backend.app.routers import (
-    accounts, clients, enrollment, metrics, templates, verification, withdrawals,
+    accounts, audit, auth, clients, enrollment, metrics, templates, verification,
+    withdrawals,
 )
 
-app = FastAPI(title="Biometric ATM simulated backend", version="0.2.0")
+app = FastAPI(title="Biometric ATM simulated backend", version="0.3.0")
 for router in (
-    enrollment.router, verification.router, withdrawals.router, clients.router,
-    accounts.router, templates.router, metrics.router,
+    enrollment.router, verification.router, withdrawals.router, auth.router,
+    clients.router, accounts.router, templates.router, audit.router, metrics.router,
 ):
     app.include_router(router)
