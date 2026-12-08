@@ -47,7 +47,7 @@ def update_template(
     template.fingerprint_nonce = encrypted.fingerprint_nonce
     template.key_version = encrypted.key_version
     record(
-        db, "template_updated", actor_id=actor_id, subject_id=template.subject_id,
+        db, "template_updated", actor_id=actor_id, subject_id=client.id,
         detail=template.id,
     )
     db.commit()
@@ -65,7 +65,7 @@ def revoke_template(db: Session, template_id: str, *, actor_id: str) -> None:
     template.fingerprint_nonce = None
     template.status = "revoked"
     record(
-        db, "template_revoked", actor_id=actor_id, subject_id=template.subject_id,
+        db, "template_revoked", actor_id=actor_id, subject_id=client.id,
         detail=template.id,
     )
     db.commit()

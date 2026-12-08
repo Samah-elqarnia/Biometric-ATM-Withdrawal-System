@@ -1,3 +1,4 @@
+import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from backend.app.config import (
     CHALLENGE_TTL_SECONDS, MAX_ATTEMPTS, SESSION_TTL_SECONDS, TOTP_THRESHOLD,
 )
+from backend.app.errors import normalize_detail
 from backend.app.models import (
     Account, AtmDevice, AuthChallenge, AuthSession,
     BiometricTemplate, Client, SubjectLink, Transaction,
@@ -19,12 +21,45 @@ from backend.app.services.audit_service import record
 from backend.app.services.biometric_service import verify
 from backend.app.services.template_cipher import TemplateCipher
 
+logger = logging.getLogger(__name__)
+
 
 def _valid_until(value: datetime) -> bool:
     # SQLite may return naive datetimes; PostgreSQL returns timezone-aware ones.
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     return value > datetime.now(timezone.utc)
+
+
+def record_refusal(
+    db: Session, exc: HTTPException, *, kind: str, account_id: str,
+    reference: str, actor_id: str | None,
+) -> None:
+    """Audit a refused withdrawal (E2-6) in its own committed transaction.
+
+    The refused operation is rolled back first (no debit, no consumed
+    challenge), then one ``withdrawal_refused`` event is appended through
+    ``record`` (same HMAC chain, same PostgreSQL append lock) and committed.
+    Only the account row's owner (server side) is the subject; the detail is
+    ``<kind>:<reason code>:<challenge id or idempotency key>``, never an
+    amount, a score or a pseudonym.
+
+    If the audit write itself fails (missing key, database error...), it is
+    rolled back and logged server-side, and the caller re-raises the ORIGINAL
+    refusal: the client always gets the real reason, never an audit error.
+    """
+    db.rollback()
+    code = normalize_detail(exc.status_code, exc.detail)["code"]
+    try:
+        client_id = db.scalar(select(Account.client_id).where(Account.id == account_id))
+        record(
+            db, "withdrawal_refused", actor_id=actor_id, subject_id=client_id,
+            detail=f"{kind}:{code}:{reference[:100]}",
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Could not audit a refused %s (%s)", kind, code)
 
 
 def _challenge(db: Session, challenge_id: str) -> AuthChallenge:
@@ -96,7 +131,7 @@ def verify_challenge(
         if challenge.attempts >= MAX_ATTEMPTS:
             challenge.status = "blocked"
             record(
-                db, "challenge_blocked", subject_id=template.subject_id,
+                db, "challenge_blocked", subject_id=client_id,
                 detail=challenge.id,
             )
         db.commit()
@@ -105,7 +140,7 @@ def verify_challenge(
         if challenge.attempts >= MAX_ATTEMPTS:
             challenge.status = "blocked"
         record(
-            db, "verification_rejected", subject_id=template.subject_id,
+            db, "verification_rejected", subject_id=client_id,
             detail=challenge.id,
         )
         db.commit()
@@ -120,7 +155,7 @@ def verify_challenge(
     db.add(session)
     db.flush()
     record(
-        db, "verification_accepted", subject_id=template.subject_id,
+        db, "verification_accepted", subject_id=client_id,
         detail=session.id,
     )
     db.commit()
@@ -149,6 +184,22 @@ def debit(
 
 
 def authorize(
+    db: Session, atm_id: str, session_id: str, challenge_id: str,
+    client_id: str, account_id: str, amount: Decimal, key: str,
+) -> Transaction:
+    try:
+        return _authorize(
+            db, atm_id, session_id, challenge_id, client_id, account_id, amount, key,
+        )
+    except HTTPException as exc:
+        record_refusal(
+            db, exc, kind="withdrawal", account_id=account_id,
+            reference=challenge_id, actor_id=atm_id,
+        )
+        raise
+
+
+def _authorize(
     db: Session, atm_id: str, session_id: str, challenge_id: str,
     client_id: str, account_id: str, amount: Decimal, key: str,
 ) -> Transaction:

@@ -110,6 +110,22 @@ renommés, le frontend doit les comparer tels quels.
 | Divers | `metrics_unavailable` (404), `validation_error` (422), `not_found` (404), `method_not_allowed` (405), `internal_error` (500) |
 | Repli par statut (message inconnu) | `bad_request` 400, `authentication_failed` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, `conflict` 409, `payload_too_large` 413, `unsupported_media_type` 415, `invalid_request` 422, `rate_limited` 429, `internal_error` 500, `service_unavailable` 503, sinon `http_<statut>` |
 
+## Journal d'audit (`GET /audit/events`)
+
+- `subject_id` est **toujours l'identifiant du client** (`clients.id`) pour les
+  événements qui concernent un client (`enrollment_created`, `challenge_*`,
+  `verification_*`, `totp_*`, `withdrawal_*`, `client_*`, `template_*`,
+  `supervisor_approval_*`). Le pseudonyme biométrique
+  (`biometric_templates.subject_id`) n'est **jamais** écrit dans le journal.
+- Connexions du personnel (inchangées) : `staff_login` met l'utilisateur dans `actor_id`
+  et laisse `subject_id` vide ; `staff_login_failed` met l'utilisateur (s'il existe) dans
+  `subject_id` ; `staff_login_blocked` n'a pas de sujet.
+- Un retrait refusé (DAB ou secours) produit `withdrawal_refused`, avec
+  `detail = "<withdrawal|alternative>:<code d'erreur>:<id du défi ou clé d'idempotence>"`
+  (ex. `withdrawal:insufficient_balance:<challenge_id>`), `actor_id` = DAB ou agent,
+  sans montant ni score. Il est écrit après l'annulation de l'opération, dans sa
+  propre transaction, sur la même chaîne HMAC.
+
 ## Séquence nominale
 
 1. `POST /auth/login` (agent) → JWT.

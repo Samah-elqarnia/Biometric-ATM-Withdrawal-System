@@ -71,10 +71,9 @@ def enroll(
     totp_secret = generate_secret()
     ciphertext, key_version = encrypt_client_secret(client.id, totp_secret.encode("ascii"))
     db.add(TotpSecret(client_id=client.id, ciphertext=ciphertext, key_version=key_version))
-    record(
-        db, "enrollment_created", actor_id=actor_id, subject_id=subject_id,
-        detail=client.id,
-    )
+    # Audit convention: subject_id is always the client id, never the
+    # pseudonym (which would link the two in the journal, E2-7).
+    record(db, "enrollment_created", actor_id=actor_id, subject_id=client.id)
     try:
         db.commit()
     except IntegrityError as exc:
