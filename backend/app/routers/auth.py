@@ -11,7 +11,7 @@ from backend.app.schemas.security import (
     ApprovalIn, ApprovalOut, LoginIn, TokenOut, TotpVerifyIn, TotpVerifyOut,
 )
 from backend.app.security_boundary import (
-    http_error, require_supervisor, get_atm, Actor,
+    http_error, require, get_atm, Actor,
 )
 from backend.app.services.audit_service import record
 from backend.app.services.fallback_service import operation_digest_for
@@ -24,6 +24,7 @@ from security.config import (
     access_token_ttl_seconds, approval_token_ttl_seconds,
     login_max_attempts, login_window_seconds,
 )
+from security.authorization import Permission
 from security.errors import ReplayError, SecurityError
 from security.rate_limiting.limiter import RateLimiter
 from security.totp.totp_service import verify_code
@@ -146,7 +147,7 @@ def totp_verify(
 def approval(
     payload: ApprovalIn,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(require_supervisor),
+    actor: Actor = Depends(require(Permission.ISSUE_APPROVAL)),
 ) -> ApprovalOut:
     digest = operation_digest_for(
         payload.client_id, payload.account_id, payload.amount,

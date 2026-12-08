@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 from backend.app.database.connection import get_db
 from backend.app.models import Account, BiometricTemplate, Client, SubjectLink, Transaction
 from backend.app.schemas.client import ClientOut, TransactionOut
-from backend.app.security_boundary import Actor, require_agent
+from backend.app.security_boundary import Actor, require
+from security.authorization import Permission
 
 router = APIRouter()
 
@@ -46,7 +47,7 @@ def _to_out(row) -> ClientOut:
 def clients(
     limit: int | None = Query(None, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_db), actor: Actor = Depends(require_agent),
+    db: Session = Depends(get_db), actor: Actor = Depends(require(Permission.VIEW_CLIENTS)),
 ) -> list[ClientOut]:
     query = _client_rows().order_by(Client.created_at.desc(), Client.id).offset(offset)
     if limit is not None:
@@ -56,7 +57,7 @@ def clients(
 
 @router.get("/clients/{client_id}", response_model=ClientOut)
 def client(
-    client_id: str, db: Session = Depends(get_db), actor: Actor = Depends(require_agent),
+    client_id: str, db: Session = Depends(get_db), actor: Actor = Depends(require(Permission.VIEW_CLIENTS)),
 ) -> ClientOut:
     row = db.execute(_client_rows().where(Client.id == client_id)).first()
     if not row:
@@ -69,7 +70,7 @@ def client_transactions(
     client_id: str,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_db), actor: Actor = Depends(require_agent),
+    db: Session = Depends(get_db), actor: Actor = Depends(require(Permission.VIEW_CLIENTS)),
 ) -> list[Transaction]:
     if not db.get(Client, client_id):
         raise HTTPException(404, "Client not found")

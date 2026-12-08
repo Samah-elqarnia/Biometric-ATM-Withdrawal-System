@@ -16,7 +16,10 @@ from backend.app.database.connection import SessionLocal
 from backend.app.models import Account, AtmDevice, User
 from security.authentication.password_hashing import hash_password
 
-STAFF = (("agent1", "agent"), ("supervisor1", "supervisor"), ("admin1", "admin"))
+STAFF = (
+    ("agent1", "agent"), ("supervisor1", "supervisor"), ("auditor1", "auditor"),
+    ("admin1", "admin"),
+)
 
 
 def main() -> None:
@@ -45,7 +48,7 @@ def main() -> None:
                         username=username, role=role,
                         password_hash=hash_password(password),
                     ))
-            print("Fictional staff accounts ready: agent1, supervisor1, admin1.")
+            print("Fictional staff accounts ready: agent1, supervisor1, auditor1, admin1.")
         print(f"Demo ATM id (use in ATM_KEYS): {atm.id}")
     print("Fictional demo ATM and account balances ready.")
 

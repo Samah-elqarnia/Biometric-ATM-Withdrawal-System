@@ -12,7 +12,7 @@ class LoginIn(BaseModel):
 class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
-    role: str
+    role: str = Field(description="Staff role: agent, supervisor, auditor or admin")
     expires_in: int
 
 

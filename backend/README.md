@@ -8,7 +8,7 @@ Python/FastAPI + SQLAlchemy/PostgreSQL. L'API bancaire utilise **uniquement**
 Le backend est une livraison **fonctionnelle sur données fictives et tests**,
 pas une application publique. Depuis `v0.3-securite`, la couche de sécurité de
 l'étudiant 3 est intégrée : JWT HS256 pour le personnel (`/auth/login`),
-signature HMAC des requêtes DAB, RBAC `agent/supervisor/admin`, gabarits
+signature HMAC des requêtes DAB, RBAC `agent/supervisor/auditor/admin`, gabarits
 chiffrés AES-256-GCM avec clé versionnée, TOTP pour les retraits à risque,
 transaction signée et journal d'audit chaîné HMAC. Aucune opération protégée
 ne retombe sur un mode non protégé : sans clé ou sans preuve, la réponse est
@@ -91,8 +91,9 @@ Après chaque enrôlement fictif, `backend.seed` place les comptes `DEMO-*` à 5
 plafond à 2000 DH ; il crée aussi un DAB fictif **sans aucun secret**.
 Répéter le seed réinitialise les soldes fictifs : ne jamais le lancer sur une
 base réelle. Avec `SEED_STAFF_PASSWORD` (12 caractères minimum), le seed crée
-aussi `agent1`, `supervisor1` et `admin1` avec des mots de passe hachés en
-Argon2id. `DEMO_INITIAL_BALANCE` (défaut `0.00`, solde **fictif**, démonstration
+aussi `agent1`, `supervisor1`, `auditor1` (lecture du journal d'audit) et `admin1`
+(métriques uniquement) avec des mots de passe hachés en Argon2id ; relancer le
+seed ne recrée pas un compte existant. `DEMO_INITIAL_BALANCE` (défaut `0.00`, solde **fictif**, démonstration
 uniquement) fixe le solde initial des comptes créés à l'enrôlement : avec
 `DEMO_INITIAL_BALANCE=5000.00`, il n'est plus nécessaire de relancer le seed
 après chaque enrôlement (une valeur invalide fait échouer `/enroll` en 500).

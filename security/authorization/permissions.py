@@ -12,3 +12,5 @@ class Permission(str, Enum):
     SUSPEND_ACCOUNT = "suspend_account"
     VIEW_AUDIT = "view_audit"
     ISSUE_APPROVAL = "issue_approval"
+    EXECUTE_ALTERNATIVE = "execute_alternative"
+    VIEW_METRICS = "view_metrics"

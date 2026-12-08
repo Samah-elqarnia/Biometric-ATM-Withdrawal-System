@@ -5,6 +5,20 @@ n'accède directement aux tables. Depuis `v0.3-securite`, plus aucune route ne
 répond 503 « sécurité non intégrée » : l'authentification est réelle et
 échoue en **401/403**.
 
+## Rôles et permissions (qui lit quoi)
+
+| Rôle | Permissions (`security/authorization/roles.py`) | Routes |
+|---|---|---|
+| `agent` | `enroll_client`, `view_clients`, `execute_alternative` | `/enroll`, `/clients*`, `/withdrawals/alternative` (exécution, avec l'approbation d'un superviseur) |
+| `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval` | `/enroll`, `/clients*`, `/accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `/auth/approval` |
+| `auditor` | `view_audit` | `/audit/events`, `/audit/integrity` **uniquement** |
+| `admin` | `view_metrics` | `/metrics` **uniquement** (aucun accès aux clients, aux gabarits ni au journal) |
+
+`/auth/login` renvoie `role` parmi `agent`, `supervisor`, `auditor`, `admin`.
+Sans jeton : `401 authentication_failed` ; mauvais rôle :
+`403 {"code":"authorization_failed","message":"Permission '<permission>' required"}`.
+Un DAB (requête signée) n'a accès à aucune route du personnel.
+
 ## Identités acceptées
 
 | Source | Preuve | Routes |
@@ -35,14 +49,14 @@ session, clé d'idempotence, DAB). Un montant modifié en transit est refusé en
 | `POST /auth/challenge` | `{identifier,amount}` | `{challenge_id,nonce,client_id,account_id,amount,expires_at}` | DAB authentifié |
 | `POST /verify` | multipart: `client_id,challenge_id,face_image,fingerprint_image` | `{verification_id,decision,totp_required}` | DAB + défi |
 | `POST /withdrawals/authorize` | `{session_id,challenge_id,client_id,account_id,amount,idempotency_key}` | `{transaction_id,status,amount}` | DAB + signature de transaction + session |
-| `POST /withdrawals/alternative` | `{client_id,account_id,amount,idempotency_key,cnie_checked}` | `{transaction_id,status,amount}` | agent + approbation superviseur liée |
-| `GET /clients?limit=&offset=`, `GET /clients/{id}` | — (`limit` 1-200 facultatif, sans limite par défaut ; `offset` ≥ 0) | identité, consentement, statut + `account_id,account_number,account_status,balance,daily_limit,template_id,template_status` (`null` sans compte/gabarit ; montants en chaîne `"1500.00"`) ; **aucun gabarit, nonce ni `subject_id`** | agent |
-| `GET /clients/{id}/transactions?limit=&offset=` | — (`limit` 1-200, défaut 50 ; `offset` ≥ 0) | `[{id,amount,type,status,atm_id,created_at}]`, du plus récent au plus ancien ; 404 si client inconnu | agent |
+| `POST /withdrawals/alternative` | `{client_id,account_id,amount,idempotency_key,cnie_checked}` | `{transaction_id,status,amount}` | agent (strict) + approbation superviseur liée |
+| `GET /clients?limit=&offset=`, `GET /clients/{id}` | — (`limit` 1-200 facultatif, sans limite par défaut ; `offset` ≥ 0) | identité, consentement, statut + `account_id,account_number,account_status,balance,daily_limit,template_id,template_status` (`null` sans compte/gabarit ; montants en chaîne `"1500.00"`) ; **aucun gabarit, nonce ni `subject_id`** | agent, superviseur |
+| `GET /clients/{id}/transactions?limit=&offset=` | — (`limit` 1-200, défaut 50 ; `offset` ≥ 0) | `[{id,amount,type,status,atm_id,created_at}]`, du plus récent au plus ancien ; 404 si client inconnu | agent, superviseur |
 | `POST /accounts/{id}/suspend`, `/reactivate` | — | `{status}` | superviseur |
 | `PUT /templates/{id}` | multipart: `face_image,fingerprint_image` | `{status:"updated"}` | superviseur |
 | `DELETE /templates/{id}` | — | `{status:"revoked"}` ; gabarits effacés | superviseur |
-| `GET /audit/events?limit=&offset=` | — | événements signés, ordre d'append | admin |
-| `GET /audit/integrity` | — | `{valid,checked,broken_event_id,reason}` | admin |
+| `GET /audit/events?limit=&offset=` | — | événements signés, ordre d'append | **auditeur** |
+| `GET /audit/integrity` | — | `{valid,checked,broken_event_id,reason}` | **auditeur** |
 | `GET /metrics` | — | évaluation synthétique hors production | admin, `ENABLE_EVALUATION_METRICS=1` |
 
 `totp_uri` n'est renvoyé **qu'une fois**, à l'enrôlement ; le secret est stocké

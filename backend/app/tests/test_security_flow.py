@@ -50,6 +50,7 @@ def secure():
         ("agent-e2e", "agent"),
         ("supervisor-e2e", "supervisor"),
         ("admin-e2e", "admin"),
+        ("auditor-e2e", "auditor"),
     ):
         db.add(User(username=username, role=role, password_hash=hash_password(PASSWORD)))
     db.commit()
@@ -137,13 +138,16 @@ def test_staff_jwt_rbac_and_audit_integrity(secure):
         "username": "agent-e2e", "password": "not-the-password",
     }).status_code == 401
 
+    # E3-2: the audit trail is read by the auditor, not by the technical admin.
     admin = _login(http, "admin-e2e")
-    events = http.get("/audit/events", headers=admin)
+    assert http.get("/audit/events", headers=admin).status_code == 403
+    auditor = _login(http, "auditor-e2e")
+    events = http.get("/audit/events", headers=auditor)
     assert events.status_code == 200
     types = [event["event_type"] for event in events.json()]
     assert "staff_login" in types
     assert "staff_login_failed" in types
-    integrity = http.get("/audit/integrity", headers=admin).json()
+    integrity = http.get("/audit/integrity", headers=auditor).json()
     assert integrity["valid"] is True
     assert integrity["checked"] >= 3
 

@@ -17,7 +17,7 @@ lève `SecurityConfigurationError` (HTTP 503, jamais un repli non protégé).
 | `authentication/jwt_handler.py` | HS256 uniquement, `exp/iat/iss/aud/sub/jti/typ` obligatoires, pas d'`alg: none`. |
 | `authentication/atm_auth.py` | Signature HMAC-SHA256 `atm_id \| timestamp \| nonce \| méthode \| chemin`, dérive d'horloge, nonce à usage unique. |
 | `authentication/authentication.py` | Vérification des identifiants, jetons d'accès et d'approbation liés à une opération. |
-| `authorization/` | Rôles `agent`/`supervisor`/`admin` et matrice de permissions explicite. |
+| `authorization/` | Rôles `agent`/`supervisor`/`auditor`/`admin` et matrice de permissions explicite, seule source des gardes des routes (`backend.app.security_boundary.require`). |
 | `anti_replay/challenge.py` | Nonce de défi, empreinte de liaison (client, compte, DAB, montant, expiration). |
 | `anti_replay/nonce_manager.py` | Mémoire de nonces à TTL (usage unique). |
 | `transaction_security/transaction_integrity.py` | Empreinte déterministe + signature de la transaction exacte (montant, compte, session, clé d'idempotence) et de l'approbation superviseur. |
@@ -25,6 +25,19 @@ lève `SecurityConfigurationError` (HTTP 503, jamais un repli non protégé).
 | `audit/audit_logger.py` | HMAC chaîné : chaque événement couvre le HMAC du précédent. |
 | `audit/audit_integrity.py` | Vérification de la chaîne (altération, suppression, réordonnancement). |
 | `rate_limiting/limiter.py` | Fenêtre fixe par clé (connexions, codes TOTP). |
+
+## Rôles (E3-2)
+
+| Rôle | Permissions (`security/authorization/roles.py`) | Routes |
+|---|---|---|
+| `agent` | `enroll_client`, `view_clients`, `execute_alternative` | `/enroll`, `/clients*`, `/withdrawals/alternative` (exécution, avec l'approbation d'un superviseur) |
+| `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval` | `/enroll`, `/clients*`, `/accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `/auth/approval` |
+| `auditor` | `view_audit` | `/audit/events`, `/audit/integrity` **uniquement** |
+| `admin` | `view_metrics` | `/metrics` **uniquement** (aucun accès aux clients, aux gabarits ni au journal) |
+
+Un test (`backend/app/tests/test_rbac_http.py`) vérifie que chaque route du
+personnel demande exactement la permission prévue : la matrice ne peut plus
+dériver des gardes réels.
 
 ## Variables d'environnement
 

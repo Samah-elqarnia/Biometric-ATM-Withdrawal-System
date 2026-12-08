@@ -10,12 +10,13 @@ from backend.app.security_boundary import (
     SupervisorApproval,
     get_atm,
     get_supervisor_approval,
-    require_agent,
+    require,
     require_matching_approval,
     require_signed_transaction,
 )
 from backend.app.services.fallback_service import alternative, operation_digest_for
 from backend.app.services.withdrawal_service import authorize, create_challenge
+from security.authorization import Permission
 
 router = APIRouter()
 
@@ -58,7 +59,7 @@ def withdrawal_route(
 def alternative_route(
     request: AlternativeIn,
     db: Session = Depends(get_db),
-    actor: Actor = Depends(require_agent),
+    actor: Actor = Depends(require(Permission.EXECUTE_ALTERNATIVE)),
     supervisor: SupervisorApproval = Depends(get_supervisor_approval),
 ) -> WithdrawalOut:
     if actor.role != "agent" or supervisor.role != "supervisor":
