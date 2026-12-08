@@ -30,6 +30,18 @@ def client_failed_window_seconds() -> int:
     return _positive_int("CLIENT_FAILED_WINDOW_SECONDS", "900")
 
 
+def cors_origins() -> list[str]:
+    """Browser origins allowed by CORS (E2-1); empty = no CORS middleware.
+
+    ``CORS_ORIGINS`` is a comma-separated list. ``*`` is never accepted: the
+    portals are meant to be served from the API's own origin (nginx, Vite proxy).
+    """
+    origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+    if "*" in origins:
+        raise ValueError("CORS_ORIGINS must list explicit origins, never '*'")
+    return origins
+
+
 def metrics_enabled() -> bool:
     """Synthetic evaluation metrics are a development-only dashboard."""
     return os.getenv("ENABLE_EVALUATION_METRICS") == "1"

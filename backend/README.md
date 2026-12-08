@@ -42,6 +42,19 @@ expiration, liaison du montant, solde, plafond, rejeu, suspension, révocation,
 mise à jour et secours. L'essai PostgreSQL de concurrence est marqué `skip`
 si `TEST_DATABASE_URL` n'est pas défini.
 
+## CORS (facultatif)
+
+Par défaut, aucun CORS : les portails sont servis sur la même origine que l'API
+(nginx, proxy Vite). `CORS_ORIGINS` (liste séparée par des virgules, jamais `*`)
+active `CORSMiddleware` pour ces origines seulement : méthodes GET/POST/PUT/DELETE,
+en-têtes `Authorization`, `Content-Type`, `X-Supervisor-Approval`, `Retry-After`
+exposé, sans cookies. Les en-têtes du DAB (`X-ATM-*`, `X-Transaction-Signature`)
+ne sont jamais autorisés : un navigateur ne signe jamais en tant que DAB.
+Un 500 inattendu (`internal_error`) revient **sans** `Access-Control-Allow-Origin`
+(`ServerErrorMiddleware` est à l'extérieur de CORS) : en développement multi-origine,
+le navigateur affiche alors une erreur CORS. Le déploiement nginx, en même origine,
+n'est pas concerné.
+
 ## PostgreSQL (base locale fictive uniquement)
 
 Créer une base PostgreSQL locale et fournir `DATABASE_URL` (cf. `.env.example`).

@@ -89,7 +89,8 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
      et `-0` est normalisé en `0.00`.
   3. **Choix pour une valeur invalide** (`abc`, `-1`, `10.005`, `NaN`, `Infinity`, `1e13`…) :
      **refus de l'enrôlement en `500`** avec un message explicite :
-     `{"detail": "Server misconfiguration: DEMO_INITIAL_BALANCE must be a decimal >= 0 with at most 2 decimals"}`.
+     `{"detail": "Server misconfiguration: DEMO_INITIAL_BALANCE must be a decimal >= 0 with at most 2 decimals"}`
+     (forme finale depuis G3 : `{"detail":{"code":"server_misconfigured","message":…}}`).
      La variable est lue et validée **au tout début** de `enroll()`, avant tout calcul de gabarit ou toute
      écriture : rien n'est créé à moitié. Le refus est journalisé côté serveur
      (`logger.error`, module `enrollment_service`) **sans la valeur fournie**. La lecture se fait à chaque enrôlement (comme
@@ -380,3 +381,98 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
   ```
 - **À valider par l'étudiant 2**, et par **l'étudiant 3** (E3-4 : code `fallback_required`, `Retry-After`
   et événements d'audit).
+
+---
+
+## G6. Points mineurs de l'étudiant 2 : E2-11, E2-12, E2-16, E2-1
+
+- **Identifiants de l'audit** : E2-11, E2-12, E2-16 (mineurs) et E2-1 (CORS, contourné côté frontend
+  par la même origine).
+- **Fichiers modifiés** :
+  - `backend/app/schemas/verification.py` et `backend/app/schemas/withdrawal.py` : sérialiseur de montant ;
+  - `backend/app/config.py` : `cors_origins()` ;
+  - `backend/app/cors.py` (nouveau) : `install_cors(app)` ;
+  - `backend/app/main.py` : appel à `install_cors(app)` ;
+  - `backend/app/tests/test_amounts.py` (nouveau, 3 tests) et `backend/app/tests/test_cors.py` (nouveau, 7 tests) ;
+  - `.env.example`, `backend/README.md`, `docs/api.md`, `docs/contracts.md`.
+- **Ce qui a changé** :
+  1. **E2-11, montants** : `ChallengeOut.amount` (`/auth/challenge`) et `WithdrawalOut.amount`
+     (`/withdrawals/authorize`, `/withdrawals/alternative`) passent par `format_amount` (G1). Ils sont
+     toujours écrits en **chaîne à 2 décimales** (`"1000.00"`).
+     - Avant, la première réponse renvoyait le montant tel qu'il avait été reçu (`"300"`) et le rejeu
+       idempotent la valeur relue en base (`"300.00"`).
+     - Le type OpenAPI était déjà `string` : `docs/openapi.json` est **inchangé** (vérifié).
+     - `/auth/approval` ne renvoie aucun montant (`{approval_token, operation_digest, expires_in}`), donc
+       rien à changer.
+     - Les requêtes acceptent toujours un nombre ou une chaîne. `X-Transaction-Signature` n'est pas touché :
+       le serveur normalise toujours le montant avec `canonical_amount`.
+  2. **E2-12** : `docs/api.md` précise que `verification_id` (renvoyé par `/verify`) est la valeur à
+     envoyer comme `session_id` à `/auth/totp/verify` et à `/withdrawals/authorize`, et qu'il vaut `null`
+     après un rejet. Aucun champ n'est ajouté à `/verify`. Une note sur le format des montants est ajoutée.
+  3. **E2-16** : dans `docs/contracts.md`, la phrase sur l'implémentation « provisoire » est remplacée :
+     - les gabarits sont chiffrés en AES-256-GCM (étudiant 3, `AesGcmTemplateCipher`) ;
+     - `TestOnlyCipher` a été supprimé.
+
+     Le reste du contrat est inchangé.
+  4. **E2-1, CORS facultatif** : sans `CORS_ORIGINS`, ou si elle est vide, **aucun middleware** n'est
+     installé et le comportement est inchangé. Avec une liste d'origines séparées par des virgules,
+     `CORSMiddleware` est installé avec :
+     - `allow_origins` = cette liste ; `*` est refusé : `ValueError` au démarrage, avec un message clair ;
+     - `allow_methods` GET, POST, PUT, DELETE ;
+     - `allow_headers` `Authorization`, `Content-Type`, `X-Supervisor-Approval` ;
+     - `expose_headers` `Retry-After` ;
+     - `allow_credentials=False`.
+
+     `X-ATM-*` et `X-Transaction-Signature` ne sont **jamais** autorisés : un navigateur ne signe jamais
+     en tant que DAB.
+  5. **Retouche de documentation du G5** : dans `docs/api.md`, la phrase « une image refusée compte » est
+     précisée : les erreurs de capture comptent, les erreurs côté serveur non.
+- **Gestionnaire d'erreurs du G3 et réponses préalables** :
+  - `CORSMiddleware` enveloppe le gestionnaire d'exceptions (`ExceptionMiddleware`) : il répond lui-même
+    aux requêtes préalables, que le gestionnaire du G3 ne touche donc pas, et il ajoute ses en-têtes aux
+    erreurs 4xx. En revanche, `ServerErrorMiddleware` reste **à l'extérieur** de CORS : un 500 inattendu
+    (`internal_error`) revient **sans** `Access-Control-Allow-Origin`. En développement multi-origine, le
+    navigateur affiche alors une erreur CORS au lieu du 500 ; le déploiement nginx, en même origine, n'est
+    pas concerné (documenté dans `docs/api.md` et `backend/README.md`).
+  - Une requête préalable refusée (origine ou en-tête interdit) reçoit le `400` en **texte brut** de
+    Starlette (« Disallowed CORS headers »), et non le format `{code, message}`. Seul le navigateur lit ces
+    réponses ; c'est le comportement standard, et il n'a pas été modifié.
+  - Sans `CORS_ORIGINS`, un `OPTIONS` reçoit le `405 method_not_allowed` habituel, au format unique.
+  - Une origine non autorisée ne reçoit jamais `Access-Control-Allow-Origin`. Starlette ajoute seulement
+    `Access-Control-Expose-Headers`, sans effet sans `Allow-Origin`.
+- **Pourquoi** :
+  - formats de montant incohérents pour le frontend (E2-11) ;
+  - lien `verification_id` / `session_id` non documenté (E2-12) ;
+  - document de contrat obsolète (E2-16) ;
+  - CORS utile si un portail est servi sur une autre origine, sans jamais exposer le DAB (E2-1).
+- **Comment tester** :
+  ```bash
+  python -m pytest -q -p no:cacheprovider backend/app/tests/test_amounts.py backend/app/tests/test_cors.py
+  ```
+  - **Montants** :
+    - `/auth/challenge` avec `100`, `"100"`, `99.5` et `"12.30"` renvoie `"100.00"`, `"100.00"`,
+      `"99.50"` et `"12.30"` ;
+    - un retrait demandé à `"300"` renvoie `"300.00"`, à l'appel comme au rejeu, avec des réponses
+      identiques ;
+    - même chose pour le secours.
+  - **CORS** :
+    - sans la variable : aucun en-tête `Access-Control-*`, et `OPTIONS` donne 405 au format unique ;
+    - origine autorisée : 200 et les en-têtes attendus, y compris sur une erreur 429 (`Retry-After` exposé) ;
+    - origine non autorisée : pas d'`Allow-Origin` ;
+    - `x-atm-signature`, `x-atm-id` ou `x-transaction-signature` demandés en préalable : 400 ;
+    - `*` refusé.
+  - **Parcours réel** (`CORS_ORIGINS=http://localhost:5173`) :
+    - le DAB signe toujours correctement : `/auth/challenge` renvoie `"amount":"1000.00"` et
+      `/withdrawals/authorize` renvoie 200 `"amount":"1000.00"` ;
+    - `/auth/approval` : 200, champs `approval_token`, `expires_in` et `operation_digest` ;
+    - `/withdrawals/alternative` (client bloqué au G5) : 200 `"amount":"1.00"`, et le rejeu renvoie la
+      même réponse ;
+    - préalable autorisé : 200 avec `access-control-allow-origin: http://localhost:5173` ;
+    - préalable avec `x-atm-signature` : 400 « Disallowed CORS headers » ;
+    - origine non autorisée : pas d'`allow-origin`.
+- **Commit suggéré** :
+  ```
+  fix(backend): 2-decimal amounts, optional CORS without ATM headers, doc fixes (E2-11, E2-12, E2-16, E2-1)
+  ```
+- **À valider par l'étudiant 2**, et par l'étudiant 4 pour la note CORS et le format des montants dans
+  `api.js`.

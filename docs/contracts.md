@@ -19,9 +19,10 @@
 - Les gabarits ne contiennent aucune image source.
 - Les champs incluent une version de modèle et un vecteur numérique.
 - Le package rejette une version incompatible ou un vecteur invalide/non fini.
-- Le backend conserve uniquement les gabarits fournis au `TemplateCipher`.
-  L'implémentation provisoire n'est autorisée qu'avec des images synthétiques
-  et doit être remplacée par AES-256-GCM avant toute donnée humaine.
+- Le backend conserve uniquement les gabarits fournis au `TemplateCipher`,
+  chiffrés en AES-256-GCM (étudiant 3 : `AesGcmTemplateCipher`, nonce par
+  gabarit, données associées liées au sujet, à la modalité et à la version de
+  clé). Le mode `TestOnlyCipher` (octets en clair) a été supprimé.
 
 ## Scores
 

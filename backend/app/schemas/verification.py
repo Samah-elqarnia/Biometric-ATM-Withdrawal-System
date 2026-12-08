@@ -1,7 +1,9 @@
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
+
+from backend.app.schemas.client import format_amount
 
 
 class ChallengeIn(BaseModel):
@@ -16,6 +18,10 @@ class ChallengeOut(BaseModel):
     account_id: str
     amount: Decimal
     expires_at: datetime
+
+    @field_serializer("amount")
+    def _amount(self, value: Decimal) -> str:
+        return format_amount(value)  # always "1000.00" (E2-11)
 
 
 class VerificationOut(BaseModel):
