@@ -67,6 +67,18 @@ le chiffrement réel est exercé, aucun mode « test-only » n'existe plus.
   PostgreSQL partagée ; sinon un rejeu peut passer d'un réplica à l'autre.
 - La révocation des JWT repose sur le statut du compte (`users.status`) ;
   une liste de révocation par `jti` n'est pas implémentée.
+- Connexions du personnel (E3-3) : chaque tentative **réserve** une unité sur
+  le quota de l'IP (20) puis sur celui du compte (5), par fenêtre fixe
+  `LOGIN_WINDOW_SECONDS`, **avant** la vérification du mot de passe (atomique :
+  pas de course pendant Argon2). Un succès remet le compte à zéro et **rembourse**
+  seulement l'unité d'IP de cette requête (`refund`) : les échecs d'une IP ne sont
+  jamais effacés, même par un compte valide (anti-spraying). Un 429 `rate_limited`
+  porte l'en-tête `Retry-After` (secondes).
+- Derrière nginx (ou tout proxy), lancer uvicorn avec
+  `--proxy-headers --forwarded-allow-ips=<IP du proxy>` pour que `request.client.host`
+  soit l'IP réelle du poste ; sinon toute l'agence partage l'IP du proxy pour le
+  limiteur par IP. Ne jamais mettre `--forwarded-allow-ips='*'` : `X-Forwarded-For`
+  est falsifiable par le client. Le code ne lit pas cet en-tête lui-même.
 - TLS/mTLS est terminé par le proxy ; `scripts/generate_test_certs.sh` fournit
   seulement des certificats de démonstration locaux.
 - Les seuils biometrics restent des valeurs de démonstration : la sécurité

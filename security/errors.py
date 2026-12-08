@@ -54,3 +54,5 @@ class IntegrityError(SecurityError):
 class RateLimitError(SecurityError):
     code = "rate_limited"
     status_code = 429
+    #: Seconds until the budget is available again (sent as ``Retry-After``).
+    retry_after: int | None = None

@@ -50,10 +50,21 @@ def login(
 ) -> TokenOut:
     username = payload.username.strip()
     user_key = f"user:{username.lower()}"
+    # Behind a reverse proxy, uvicorn needs --proxy-headers --forwarded-allow-ips
+    # for this to be the real client IP (see backend/README.md).
     client_host = request.client.host if request.client else "unknown"
+    ip_key = f"ip:{client_host}"
+    # E3-3: reserve one unit on each budget BEFORE checking the password (atomic
+    # under the limiter lock, so concurrent guesses cannot all slip through), and
+    # refund it on success. Order: IP first, then account; if the account is
+    # already blocked, the IP unit of this refused request is refunded.
     try:
-        LOGIN_IP_LIMITER.hit(f"ip:{client_host}")
-        LOGIN_LIMITER.hit(user_key)
+        ip_window = LOGIN_IP_LIMITER.hit(ip_key)
+        try:
+            LOGIN_LIMITER.hit(user_key)
+        except SecurityError:
+            LOGIN_IP_LIMITER.refund(ip_key, ip_window)
+            raise
     except SecurityError as exc:
         record(db, "staff_login_blocked", detail=username[:60])
         db.commit()
@@ -80,7 +91,11 @@ def login(
         )
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(payload.password)
+    # Success: the account starts over; the IP only gets back THIS request's
+    # unit. The IP window is never cleared, so a valid account cannot be used
+    # to wipe the failures of a password-spraying run.
     LOGIN_LIMITER.reset(user_key)
+    LOGIN_IP_LIMITER.refund(ip_key, ip_window)  # only to the window that reserved it
     record(db, "staff_login", actor_id=user.id, detail=user.role)
     db.commit()
     return TokenOut(
