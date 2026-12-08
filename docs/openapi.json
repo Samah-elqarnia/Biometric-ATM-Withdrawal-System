@@ -1706,7 +1706,8 @@
           },
           "role": {
             "type": "string",
-            "title": "Role"
+            "title": "Role",
+            "description": "Staff role: agent, supervisor, auditor or admin"
           },
           "expires_in": {
             "type": "integer",

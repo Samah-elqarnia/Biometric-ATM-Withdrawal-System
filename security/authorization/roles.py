@@ -1,8 +1,11 @@
 """Role-based access control.
 
-Three staff roles exist; the biometric client is never a staff role and never
-holds a JWT. Permissions are additive and explicit: an unknown role has no
-permission at all.
+Four staff roles exist; the biometric client is never a staff role and never
+holds a JWT (an ATM authenticates by signed requests, never as staff).
+Permissions are additive and explicit: an unknown role has no permission at
+all. This matrix is the single source of truth for the API guards
+(``backend.app.security_boundary.require``); a test checks that every staff
+route asks for exactly one of these permissions (E3-2).
 """
 
 from __future__ import annotations
@@ -17,14 +20,19 @@ class Role(str, Enum):
     AGENT = "agent"
     SUPERVISOR = "supervisor"
     ADMIN = "admin"
+    AUDITOR = "auditor"
 
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
+    # Branch agent: enrolls and consults clients, executes the branch fallback
+    # withdrawal, but never approves it (separation of duties).
     Role.AGENT: frozenset({
         Permission.ENROLL_CLIENT,
         Permission.VIEW_CLIENTS,
-        Permission.ISSUE_APPROVAL,
+        Permission.EXECUTE_ALTERNATIVE,
     }),
+    # Supervisor: agent consultation plus security state changes and approvals;
+    # never executes the fallback withdrawal he approves.
     Role.SUPERVISOR: frozenset({
         Permission.ENROLL_CLIENT,
         Permission.VIEW_CLIENTS,
@@ -32,13 +40,14 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
         Permission.SUSPEND_ACCOUNT,
         Permission.ISSUE_APPROVAL,
     }),
-    Role.ADMIN: frozenset({
-        Permission.ENROLL_CLIENT,
-        Permission.VIEW_CLIENTS,
-        Permission.MANAGE_TEMPLATES,
-        Permission.SUSPEND_ACCOUNT,
+    # Auditor / DPO: reads the audit trail and its integrity, nothing else.
+    Role.AUDITOR: frozenset({
         Permission.VIEW_AUDIT,
-        Permission.ISSUE_APPROVAL,
+    }),
+    # Technical admin: configuration and services only; no client data,
+    # no templates, no raw audit events.
+    Role.ADMIN: frozenset({
+        Permission.VIEW_METRICS,
     }),
 }
 

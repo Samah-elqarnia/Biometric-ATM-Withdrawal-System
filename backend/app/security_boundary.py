@@ -35,6 +35,7 @@ from security.authentication.atm_auth import (
 )
 from security.authentication.authentication import read_approval
 from security.authentication.jwt_handler import decode_token
+from security.authorization import Permission, has_permission
 from security.config import atm_secrets
 from security.errors import SecurityError
 from security.transaction_security.transaction_integrity import (
@@ -164,22 +165,22 @@ def require_signed_transaction(
         raise http_error(exc) from exc
 
 
-def require_agent(actor: Actor = Depends(get_actor)) -> Actor:
-    if actor.role not in {"agent", "supervisor"}:
-        raise _forbidden("Agent role required")
-    return actor
+def require(permission: Permission):
+    """FastAPI dependency: an authenticated staff member holding ``permission``.
 
+    The role -> permission matrix lives in ``security.authorization.roles``
+    (E3-2); routes never list roles themselves. 401 without a valid token
+    (``get_actor``), 403 ``authorization_failed`` with a wrong role.
+    """
 
-def require_supervisor(actor: Actor = Depends(get_actor)) -> Actor:
-    if actor.role != "supervisor":
-        raise _forbidden("Supervisor role required")
-    return actor
+    def dependency(actor: Actor = Depends(get_actor)) -> Actor:
+        if not has_permission(actor.role, permission):
+            raise _forbidden(f"Permission {permission.value!r} required")
+        return actor
 
-
-def require_admin(actor: Actor = Depends(get_actor)) -> Actor:
-    if actor.role != "admin":
-        raise _forbidden("Admin role required")
-    return actor
+    dependency.required_permission = permission  # read by the RBAC drift test
+    dependency.__name__ = f"require_{permission.value}"
+    return dependency
 
 
 def get_supervisor_approval(

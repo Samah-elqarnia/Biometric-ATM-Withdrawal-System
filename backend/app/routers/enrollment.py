@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 from backend.app.database.connection import get_db
 from backend.app.routers.uploads import read_image
 from backend.app.schemas.enrollment import EnrollmentOut
-from backend.app.security_boundary import Actor, require_agent
+from backend.app.security_boundary import Actor, require
+from security.authorization import Permission
 from backend.app.services.enrollment_service import enroll
 from backend.app.services.template_cipher import TemplateCipher, get_cipher
 
@@ -26,7 +27,7 @@ async def enroll_client(
     face_image: Annotated[UploadFile, File()],
     fingerprint_image: Annotated[UploadFile, File()],
     db: Session = Depends(get_db),
-    actor: Actor = Depends(require_agent),
+    actor: Actor = Depends(require(Permission.ENROLL_CLIENT)),
     cipher: TemplateCipher = Depends(get_cipher),
 ) -> EnrollmentOut:
     client, totp_uri = enroll(

@@ -588,6 +588,117 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
 
 ---
 
+## G8. E3-2 : rôle auditeur et routes branchées sur la matrice de permissions
+
+> **IMPORTANT (changement visible pour le frontend et l'étudiant 4)**
+> - **L'administrateur (`admin`) ne peut plus lire le journal d'audit** : `GET /audit/events` et
+>   `GET /audit/integrity` lui répondent désormais **403**. Il ne garde que `/metrics`.
+> - **Un nouveau rôle `auditor` apparaît dans la réponse de `/auth/login`** (champ `role`). Les
+>   valeurs possibles sont maintenant `agent`, `supervisor`, `auditor` et `admin`. Le compte de
+>   démonstration `auditor1` est créé par le seed ; c'est lui qui lit le journal.
+
+- **Audit** : E3-2. Le document prévoit un rôle auditeur en lecture du journal, et une matrice de
+  permissions qui décide des accès. Le code n'avait que trois rôles, et chaque route testait des
+  ensembles de rôles écrits en dur (`require_agent`, `require_supervisor`, `require_admin`), si bien
+  que `ROLE_PERMISSIONS` n'était appliquée nulle part. L'admin lisait le journal.
+- **Fichiers modifiés** :
+  - `security/authorization/roles.py`, `security/authorization/permissions.py` ;
+  - `backend/app/security_boundary.py` ;
+  - `backend/app/routers/accounts.py`, `audit.py`, `auth.py`, `clients.py`, `enrollment.py`,
+    `metrics.py`, `templates.py`, `withdrawals.py` ;
+  - `backend/app/schemas/security.py` (description du champ `role` seulement) ;
+  - `backend/seed.py` ;
+  - `backend/app/tests/test_security_flow.py`, `security/tests/test_rbac.py` (adaptés) ;
+  - `backend/app/tests/test_rbac_http.py` (nouveau) ;
+  - `backend/README.md`, `security/README.md`, `docs/api.md`, `docs/openapi.json`.
+- **Ce qui a changé** :
+  - `Role.AUDITOR = "auditor"`, et deux permissions nouvelles : `execute_alternative` et
+    `view_metrics`.
+  - La matrice `ROLE_PERMISSIONS` :
+
+    | Rôle | Permissions |
+    |---|---|
+    | `agent` | `enroll_client`, `view_clients`, `execute_alternative` |
+    | `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval` |
+    | `auditor` | `view_audit` |
+    | `admin` | `view_metrics` |
+
+    Personne ne détient à la fois `issue_approval` et `execute_alternative` : l'agent qui exécute
+    le retrait de secours ne peut pas s'approuver lui-même.
+  - `backend/app/security_boundary.py` : les trois gardes écrits en dur sont **remplacés** par une
+    seule fabrique `require(permission)`, qui vérifie `has_permission(actor.role, permission)`. Elle
+    répond **401** sans jeton valide, et **403**
+    `{"code":"authorization_failed","message":"Permission '<permission>' required"}` sinon. Le
+    garde porte un attribut `required_permission`, ce qui permet au test de dérive de lire la
+    permission de chaque route.
+  - Routes :
+
+    | Route | Permission | Avant | Après |
+    |---|---|---|---|
+    | `POST /enroll`, `GET /clients*` | `enroll_client` / `view_clients` | agent, superviseur | inchangé |
+    | `POST /accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `POST /auth/approval` | `suspend_account` / `manage_templates` / `issue_approval` | superviseur | inchangé |
+    | `POST /withdrawals/alternative` | `execute_alternative` | agent | agent **strict** (le contrôle dans la route est conservé) |
+    | `GET /metrics` | `view_metrics` | admin | inchangé |
+    | `GET /audit/events`, `GET /audit/integrity` | `view_audit` | **admin** | **auditor seulement** |
+
+  - Seed : `auditor1` est ajouté à `agent1`, `supervisor1` et `admin1`.
+  - Aucune migration : `users.role` est une simple colonne `String(30)` sans contrainte, et
+    `TokenOut.role` reste un `str` (seule sa description OpenAPI liste les quatre rôles).
+  - Contrats inchangés : noms des routes, réponses de `/verify` et de l'enrôlement.
+- **Pourquoi** :
+  - séparation des tâches demandée par le document : celui qui administre ne contrôle pas le
+    journal ;
+  - une matrice unique, appliquée réellement aux routes et vérifiée par un test, ne peut plus
+    s'écarter du code en silence.
+- **Comment tester** :
+  - `python -m pytest -q -p no:cacheprovider biometrics/tests backend/app/tests security/tests` :
+    **194 passed, 2 skipped** ;
+  - PostgreSQL (`TEST_DATABASE_URL=... test_postgres_concurrency.py`) : 2 passed.
+  - **Tests adaptés** (ils supposaient l'admin sur le journal) :
+    - `backend/app/tests/test_security_flow.py::test_staff_jwt_rbac_and_audit_integrity` : l'admin
+      reçoit maintenant 403 sur `/audit/events`, et c'est un auditeur (`auditor-e2e`, ajouté à la
+      fixture) qui lit le journal ;
+    - `security/tests/test_rbac.py::test_supervisor_and_admin_hold_their_extra_permissions`,
+      renommé `test_supervisor_auditor_and_admin_hold_their_extra_permissions` ;
+    - `security/tests/test_rbac.py::test_require_permission_raises_for_missing_permission` utilise
+      le rôle auditeur.
+  - **Tests ajoutés** :
+    - `security/tests/test_rbac.py::test_matrix_matches_the_documented_roles` : matrice exacte,
+      personne n'a à la fois approbation et exécution, chaque permission est détenue par un rôle ;
+    - `backend/app/tests/test_rbac_http.py` :
+      - `test_every_route_asks_for_exactly_the_documented_permission` : **test de dérive**. Il
+        parcourt toutes les routes de l'application et vérifie que chacune demande exactement la
+        permission prévue, et que les autres routes (login, challenge, `/verify`, TOTP,
+        `/withdrawals/authorize`) n'en demandent aucune ;
+      - `test_without_token_every_staff_route_is_401` ;
+      - `test_a_signed_atm_identity_has_no_staff_access` : une requête DAB signée reçoit 401 sur
+        toutes les routes du personnel ;
+      - `test_role_by_route_matrix[agent|supervisor|auditor|admin]` : matrice complète rôle ×
+        route, avec 403 et le message exact pour les rôles non autorisés ;
+      - `test_auditor_and_admin_scopes` : l'auditeur lit le journal mais reçoit 403 sur `/clients`
+        et `/metrics` ; l'admin reçoit 403 sur le journal, `/clients` et les gabarits, et 200 sur
+        `/metrics` ; `/auth/login` renvoie `role = "auditor"`.
+  - **Parcours réel** (`flow_e2e.sh`, le journal y est désormais lu avec `auditor1`) :
+    - retrait accepté : HTTP 200,
+      `{"transaction_id":"…","status":"accepted","amount":"1000.00"}` ;
+    - `/audit/integrity` lu par `auditor1` : `{"valid":true,…}` ;
+    - `/auth/login` pour `auditor1` → `role` = `auditor` ;
+    - `auditor1 GET /audit/events` → **200** ;
+    - `admin1 GET /audit/events` → **403** `Permission 'view_audit' required` ;
+    - `auditor1 GET /clients` → **403** `Permission 'view_clients' required` ;
+    - `agent1 GET /audit/events` → **403** ;
+    - `admin1 GET /clients` → **403** ;
+    - `auditor1 GET /metrics` → **403** `Permission 'view_metrics' required`.
+- **Commit suggéré** :
+  ```
+  fix(securite): add auditor role and wire routes to the permission matrix (E3-2)
+  ```
+- **À valider par l'étudiant 3.** À signaler à l'étudiant 4 (frontend) : le journal doit être lu
+  avec un compte `auditor`, et l'interface doit accepter le rôle `auditor` renvoyé par
+  `/auth/login`.
+
+---
+
 ## Points non corrigés (récapitulatif)
 
 | Point | Groupe | Raison |
