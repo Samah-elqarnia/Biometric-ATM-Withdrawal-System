@@ -1,5 +1,5 @@
 import os
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 
 def database_url() -> str:
@@ -15,3 +15,30 @@ TOTP_THRESHOLD = Decimal(os.getenv("TOTP_THRESHOLD_DH", "1000"))
 def metrics_enabled() -> bool:
     """Synthetic evaluation metrics are a development-only dashboard."""
     return os.getenv("ENABLE_EVALUATION_METRICS") == "1"
+
+
+#: Largest value a NUMERIC(14, 2) column can hold.
+_MAX_AMOUNT = Decimal("999999999999.99")
+
+
+def demo_initial_balance() -> Decimal:
+    """FICTIONAL opening balance of accounts created at enrollment (demo only).
+
+    ``DEMO_INITIAL_BALANCE`` defaults to ``0.00`` (historical behaviour). It
+    must be a finite decimal >= 0 with at most 2 decimals that fits
+    NUMERIC(14, 2); anything else raises ``ValueError`` and the enrollment is
+    refused (500) before anything is written.
+    """
+    raw = os.getenv("DEMO_INITIAL_BALANCE", "0.00").strip() or "0.00"
+    try:
+        value = Decimal(raw)
+    except InvalidOperation:
+        value = None
+    if (
+        value is None or not value.is_finite() or value < 0
+        or value > _MAX_AMOUNT or value.as_tuple().exponent < -2
+    ):
+        raise ValueError(
+            "DEMO_INITIAL_BALANCE must be a decimal >= 0 with at most 2 decimals"
+        )
+    return value.quantize(Decimal("0.01")) + Decimal("0")  # "-0" -> "0.00"

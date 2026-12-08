@@ -61,7 +61,11 @@ plafond à 2000 DH ; il crée aussi un DAB fictif **sans aucun secret**.
 Répéter le seed réinitialise les soldes fictifs : ne jamais le lancer sur une
 base réelle. Avec `SEED_STAFF_PASSWORD` (12 caractères minimum), le seed crée
 aussi `agent1`, `supervisor1` et `admin1` avec des mots de passe hachés en
-Argon2id. Le parcours reproductible temporaire est la suite de tests HTTP
+Argon2id. `DEMO_INITIAL_BALANCE` (défaut `0.00`, solde **fictif**, démonstration
+uniquement) fixe le solde initial des comptes créés à l'enrôlement : avec
+`DEMO_INITIAL_BALANCE=5000.00`, il n'est plus nécessaire de relancer le seed
+après chaque enrôlement (une valeur invalide fait échouer `/enroll` en 500).
+Le parcours reproductible temporaire est la suite de tests HTTP
 (`backend/app/tests/test_security_flow.py`), pas un serveur ouvert.
 
 Pour l'essai de verrouillage de ligne sur PostgreSQL (DB jetable) :

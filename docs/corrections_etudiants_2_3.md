@@ -14,7 +14,7 @@ export PYTHONPATH=$PWD PYTHONDONTWRITEBYTECODE=1
 python -m pytest -q -p no:cacheprovider biometrics/tests backend/app/tests security/tests
 # PostgreSQL réel (base jetable) :
 TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
-  python -m pytest -q backend/app/tests/test_postgres_concurrency.py
+  python -m pytest -q -p no:cacheprovider backend/app/tests/test_postgres_concurrency.py
 ```
 
 ---
@@ -67,5 +67,54 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
 - **Commit suggéré** :
   ```
   fix(backend): expose account/template ids and paginated history on client file (B2, E2-8)
+  ```
+- **À valider par l'étudiant 2.**
+
+---
+
+## G2. E2-4 : solde initial fictif à l'enrôlement (`DEMO_INITIAL_BALANCE`)
+
+- **Identifiant de l'audit** : E2-4 (important pour la démonstration).
+- **Fichiers modifiés** :
+  - `backend/app/config.py` : nouvelle fonction `demo_initial_balance()` ;
+  - `backend/app/services/enrollment_service.py` : solde initial du compte créé = `demo_initial_balance()` ;
+  - `backend/app/tests/test_enrollment.py` : 16 tests ajoutés (dont 14 cas paramétrés) ;
+  - `.env.example` : variable ajoutée dans la section « Development only » ;
+  - `backend/README.md` : paragraphe sur la variable et le seed.
+- **Ce qui a changé** :
+  1. Nouvelle variable d'environnement `DEMO_INITIAL_BALANCE`, **par défaut `0.00`** : sans elle, le
+     comportement est exactement celui d'avant (solde 0 DH). Le plafond quotidien reste 2000 DH.
+  2. Valeur acceptée : décimal fini, ≥ 0, **au plus 2 décimales**, tenant dans `NUMERIC(14,2)`
+     (≤ 999999999999.99). Elle est normalisée à 2 décimales (`5000` → `5000.00`). Une valeur vide vaut `0.00`,
+     et `-0` est normalisé en `0.00`.
+  3. **Choix pour une valeur invalide** (`abc`, `-1`, `10.005`, `NaN`, `Infinity`, `1e13`…) :
+     **refus de l'enrôlement en `500`** avec un message explicite :
+     `{"detail": "Server misconfiguration: DEMO_INITIAL_BALANCE must be a decimal >= 0 with at most 2 decimals"}`.
+     La variable est lue et validée **au tout début** de `enroll()`, avant tout calcul de gabarit ou toute
+     écriture : rien n'est créé à moitié. Le refus est journalisé côté serveur
+     (`logger.error`, module `enrollment_service`) **sans la valeur fournie**. La lecture se fait à chaque enrôlement (comme
+     `ENABLE_EVALUATION_METRICS`) plutôt qu'au chargement du module, pour rester testable sans
+     recharger l'application et pour ne pas empêcher le démarrage du reste de l'API (DAB, audit…) à cause
+     d'un réglage de démonstration.
+  4. Le seed (`backend/seed.py`) n'est pas modifié : il reste utile pour créer le DAB et le personnel, et
+     il remet toujours les comptes `DEMO-*` à 5000 DH quand on le relance.
+- **Pourquoi** : un client enrôlé depuis le portail avait 0 DH et aucune route ne permet de créditer un
+  compte ; il fallait relancer le seed, qui remettait aussi à zéro les autres comptes de démonstration
+  (retrait juste après l'enrôlement → `409 Insufficient balance`). Le solde reste **fictif** et réservé à la
+  démonstration.
+- **Comment tester** :
+  ```bash
+  python -m pytest -q -p no:cacheprovider backend/app/tests/test_enrollment.py
+  ```
+  Les tests vérifient : solde `"0.00"` par défaut ; `"5000.00"` avec `DEMO_INITIAL_BALANCE=5000` (plafond
+  toujours `"2000.00"`) ; refus en 500 pour 7 valeurs invalides sans créer de client, avec une ligne de
+  journal qui ne contient pas la valeur ; normalisation de valeurs valides (`""`, `0`, `-0`, `-0.00`, `12.5`,
+  maximum de `NUMERIC(14,2)`).
+  Parcours réel sur PostgreSQL avec `DEMO_INITIAL_BALANCE=5000.00` et **sans relancer le seed** entre
+  l'enrôlement et le retrait : retrait de 1000 DH `accepted`, solde ensuite `"4000.00"`. Contre-épreuve sans
+  la variable : `409 Insufficient balance`, comme avant. `docs/openapi.json` est inchangé (vérifié).
+- **Commit suggéré** :
+  ```
+  fix(backend): configurable fictional opening balance at enrollment (E2-4, DEMO_INITIAL_BALANCE)
   ```
 - **À valider par l'étudiant 2.**
