@@ -182,3 +182,88 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
   ```
 - **À valider par l'étudiant 2** (et information à l'étudiant 3 : ses codes `{code, message}` sont
   repris tels quels ; à l'étudiant 4 : `api.js` peut ne plus gérer qu'une forme).
+
+---
+
+## G4. E2-6 : retraits refusés journalisés ; E2-7 : pseudonyme et client_id jamais dans le même événement
+
+- **Identifiants de l'audit** : E2-6 et E2-7 (importants).
+- **Fichiers modifiés** :
+  - `backend/app/services/withdrawal_service.py` : nouvelle fonction `record_refusal` ; `authorize`
+    devient une enveloppe de `_authorize` (corps inchangé) qui journalise tout refus ; les événements
+    `challenge_blocked`, `verification_rejected` et `verification_accepted` prennent le client_id ;
+  - `backend/app/services/fallback_service.py` : même enveloppe pour `alternative` (`_alternative`) ;
+  - `backend/app/services/enrollment_service.py` : `enrollment_created` sans pseudonyme ;
+  - `backend/app/services/lifecycle_service.py` : `template_updated` et `template_revoked` prennent le client_id ;
+  - `backend/app/tests/test_audit_events.py` (nouveau) : 5 tests ;
+  - `backend/app/tests/test_postgres_concurrency.py` : 1 test PostgreSQL ajouté (le test existant n'est pas modifié) ;
+  - `docs/api.md` : section « Journal d'audit ».
+- **Ce qui a changé (E2-6)** :
+  1. Tout `HTTPException` levé pendant `/withdrawals/authorize` ou `/withdrawals/alternative` produit un
+     événement `withdrawal_refused` : solde insuffisant, plafond, profil ou compte inactif, liaison
+     incorrecte, `totp_required`, défi ou session déjà utilisé ou expiré, clé d'idempotence réutilisée,
+     compte inconnu, contrôle CNIE ou approbation manquant, transaction déjà exécutée. La réponse HTTP ne
+     change pas.
+  2. `detail = "<withdrawal|alternative>:<code>:<référence>"`. Le code est celui du format d'erreur du G3
+     (`normalize_detail`). La référence est l'identifiant du défi (DAB) ou la clé d'idempotence (secours),
+     tronquée à 100 caractères. Pas de montant, pas de score.
+  3. `subject_id` = propriétaire du compte **relu en base** (`accounts.client_id`), et non le `client_id`
+     envoyé par la requête ; `null` si le compte n'existe pas. `actor_id` = identifiant du DAB, ou de l'agent
+     pour le secours.
+  4. **Transactions** : `record_refusal` fait d'abord `db.rollback()` : aucun débit, le défi et la session
+     restent dans leur état, et le verrou de ligne du compte est relâché. Il écrit ensuite l'événement avec
+     `record()`, le seul chemin d'écriture : même chaîne HMAC, même `LOCK TABLE audit_events IN EXCLUSIVE
+     MODE` sous PostgreSQL. Puis il valide cette transaction séparée. La transaction de refus ne tient que
+     le verrou d'audit : il n'y a pas d'ordre de verrous inversé avec un débit concurrent (compte puis
+     audit), donc pas d'interblocage.
+     Si l'écriture d'audit échoue elle-même (clé absente, erreur de base…), elle est annulée et tracée
+     côté serveur (`logger.exception`), puis c'est **la `HTTPException` d'origine** qui est relevée : le
+     client reçoit toujours le vrai motif du refus, jamais une erreur d'audit.
+  5. Non journalisés dans ce groupe, comme demandé :
+     - les échecs d'authentification du DAB et de signature de transaction (étudiant 3) ;
+     - le 403 « Separate agent and supervisor roles required » levé dans le routeur avant le service ;
+     - l'approbation superviseur invalide (`require_matching_approval`, étudiant 3).
+- **Ce qui a changé (E2-7)** : convention unique : **`subject_id` = identifiant du client** pour tout
+  événement qui concerne un client. Le pseudonyme `biometric_templates.subject_id` n'est plus jamais
+  écrit dans le journal.
+  - Connexions du personnel (inchangées) : `staff_login` met l'utilisateur dans `actor_id`
+    et laisse `subject_id` vide ; `staff_login_failed` met l'utilisateur (s'il existe) dans
+    `subject_id` ; `staff_login_blocked` n'a pas de sujet.
+  - `enrollment_created` n'a plus de `detail` (avant : pseudonyme + client_id).
+  - Les événements de vérification et de gabarit utilisaient le pseudonyme : ils utilisent maintenant le
+    client_id, déjà connu du service ; il n'a pas fallu l'aller chercher.
+  - Tous les appels à `record()` ont été vérifiés (grep) : aucun ne mélange les deux.
+- **Limite** : les événements **déjà écrits** dans une base existante ne sont pas réécrits. Le journal est
+  en ajout seul et chaîné par HMAC : les modifier casserait la chaîne. Les anciens `enrollment_created`
+  d'une base de démonstration gardent donc le lien ; il faut recréer la base de démonstration pour partir
+  d'un journal propre.
+- **Pourquoi** : §1.3 (étape 8) et §5.2 exigent que les refus soient journalisés. Le lien pseudonyme ↔
+  identité dans le journal annulait l'intérêt de `subject_links`.
+- **Comment tester** :
+  ```bash
+  python -m pytest -q -p no:cacheprovider backend/app/tests/test_audit_events.py
+  TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
+    python -m pytest -q -p no:cacheprovider backend/app/tests/test_postgres_concurrency.py
+  ```
+  - **SQLite** : pour chacun des 7 refus du DAB, la réponse, le `detail` exact, le sujet et l'acteur sont
+    vérifiés, ainsi que l'absence de débit et le défi resté à `verified` ; la chaîne reste valide
+    (`verify_stored_chain`).
+  - **Secours** : 2 refus vérifiés, puis le retrait réussit.
+  - **Compte inconnu** : l'événement a un `subject_id` à `null`.
+  - **Audit en panne** (`record` qui lève `SecurityConfigurationError`) : le DAB reçoit toujours
+    `insufficient_balance` et le secours `supervisor_approval_required` ; aucun événement, aucun débit, et
+    une trace dans les journaux du serveur.
+  - **Parcours complet** (enrôlement, rejet, acceptation, retrait, mise à jour et révocation du gabarit) :
+    aucun événement ne contient le pseudonyme.
+  - **PostgreSQL** : 4 retraits concurrents de 100 DH sur un solde de 100 DH donnent 1 acceptation et
+    3 refus `insufficient_balance` journalisés, des séquences 1..n contiguës et une chaîne valide. Le test
+    a été lancé 5 fois de suite sans échec.
+  - **Parcours réel** (curl) : refus pour solde insuffisant (solde forcé à 50 DH par psql pour l'essai) et
+    pour plafond dépassé. Les deux `withdrawal_refused` apparaissent dans `/audit/events` (admin), et
+    `/audit/integrity` renvoie `valid: true`. 0 événement contient le pseudonyme du client.
+- **Commit suggéré** :
+  ```
+  fix(backend): audit refused withdrawals and keep pseudonym out of audit events (E2-6, E2-7)
+  ```
+- **À valider par l'étudiant 2**, et par **l'étudiant 3** pour le journal : convention `subject_id` et
+  écriture après annulation.
