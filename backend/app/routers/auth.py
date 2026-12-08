@@ -21,7 +21,7 @@ from security.authentication.authentication import (
 )
 from security.authentication.password_hashing import hash_password
 from security.config import (
-    access_token_ttl_seconds, approval_token_ttl_seconds,
+    access_token_ttl_seconds, approval_token_ttl_seconds, audit_hmac_key, jwt_secret,
     login_max_attempts, login_window_seconds,
 )
 from security.authorization import Permission
@@ -49,6 +49,11 @@ def _session_valid(session: AuthSession) -> bool:
 def login(
     payload: LoginIn, request: Request, db: Session = Depends(get_db),
 ) -> TokenOut:
+    # G9 retouch: the keys a login needs are read FIRST, before any quota is
+    # reserved and before the password is checked. A misconfigured server answers
+    # 503 security_misconfigured whatever the password, and consumes no quota.
+    jwt_secret()
+    audit_hmac_key()
     username = payload.username.strip()
     user_key = f"user:{username.lower()}"
     # Behind a reverse proxy, uvicorn needs --proxy-headers --forwarded-allow-ips
@@ -97,10 +102,14 @@ def login(
     # to wipe the failures of a password-spraying run.
     LOGIN_LIMITER.reset(user_key)
     LOGIN_IP_LIMITER.refund(ip_key, ip_window)  # only to the window that reserved it
+    # E3-7: issue the token BEFORE journaling the success, so that no
+    # "staff_login" event is committed when no token can be issued (missing
+    # JWT_SECRET -> 503 security_misconfigured, nothing written).
+    access_token = issue_access_token(user.id, user.role)
     record(db, "staff_login", actor_id=user.id, detail=user.role)
     db.commit()
     return TokenOut(
-        access_token=issue_access_token(user.id, user.role),
+        access_token=access_token,
         role=user.role, expires_in=access_token_ttl_seconds(),
     )
 

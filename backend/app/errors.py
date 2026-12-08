@@ -12,14 +12,24 @@ Every error body is ``{"detail": {"code": "...", "message": "..."}}``:
   ``ctx`` are deliberately dropped so nothing submitted is echoed back.
 * Starlette's own 404 (unknown route) and 405 (wrong method) follow the same
   format, and so does an unexpected server error (500).
+* A ``SecurityError`` that escapes a route (E3-7), typically a missing key
+  (``SecurityConfigurationError``): the status it carries (503) and its
+  ``as_detail()``, which never names the missing variable. The real reason is
+  logged server-side only.
 
 Success responses are not touched.
 """
+
+import logging
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from security.errors import SecurityConfigurationError, SecurityError
+
+logger = logging.getLogger(__name__)
 
 #: Known string messages -> stable code. Unknown messages fall back on STATUS_CODES.
 MESSAGE_CODES = {
@@ -116,6 +126,18 @@ async def validation_exception_handler(
     )
 
 
+async def security_exception_handler(request: Request, exc: SecurityError) -> JSONResponse:
+    if isinstance(exc, SecurityConfigurationError):
+        # The variable name is fine in the server log, never in the response.
+        logger.error("Security configuration error on %s %s: %s",
+                     request.method, request.url.path, exc.message)
+    retry_after = getattr(exc, "retry_after", None)
+    headers = {"Retry-After": str(retry_after)} if retry_after else None
+    return JSONResponse(
+        {"detail": exc.as_detail()}, status_code=exc.status_code, headers=headers,
+    )
+
+
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     # Starlette still logs the traceback server-side; nothing internal is returned.
     return JSONResponse(
@@ -150,6 +172,7 @@ def _describe_real_422(schema: dict) -> dict:
 def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(SecurityError, security_exception_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
     generate = app.openapi
 

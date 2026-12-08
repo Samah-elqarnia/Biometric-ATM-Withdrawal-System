@@ -172,6 +172,32 @@ def test_atm_signature_replay_and_clock_skew(secure):
     assert http.post("/auth/challenge", json=body).status_code == 401
 
 
+def test_unknown_atm_and_forged_signature_get_identical_responses(secure):
+    """E3-13: an attacker cannot tell whether an ATM id exists."""
+    http, atm = secure["http"], secure["atm"]
+    body = {"identifier": "unknown-client", "amount": "10.00"}
+    unknown = _atm_headers("00000000-0000-0000-0000-000000000000", "POST", "/auth/challenge")
+    forged = _atm_headers(atm.id, "POST", "/auth/challenge")
+    forged["X-ATM-Signature"] = "0" * 64
+    responses = [http.post("/auth/challenge", json=body, headers=h) for h in (unknown, forged)]
+    for response in responses:
+        assert response.status_code == 401
+        assert response.json() == {"detail": {
+            "code": "authentication_failed", "message": "Invalid ATM authentication",
+        }}
+    assert responses[0].headers.get("www-authenticate") == responses[1].headers.get("www-authenticate")
+    # Missing headers keep their own message (it reveals nothing about a device).
+    missing = http.post("/auth/challenge", json=body)
+    assert missing.json()["detail"]["message"] == "Missing ATM authentication headers"
+    # The refused forged request did not burn its nonce: signed properly, it passes.
+    retry = dict(forged)
+    retry["X-ATM-Signature"] = _atm_headers(
+        atm.id, "POST", "/auth/challenge", nonce=forged["X-ATM-Nonce"],
+        timestamp=int(forged["X-ATM-Timestamp"]),
+    )["X-ATM-Signature"]
+    assert http.post("/auth/challenge", json=body, headers=retry).status_code == 404
+
+
 def test_high_value_withdrawal_needs_totp_and_a_signed_transaction(secure):
     http, db, atm = secure["http"], secure["db"], secure["atm"]
     agent = _login(http, "agent-e2e")

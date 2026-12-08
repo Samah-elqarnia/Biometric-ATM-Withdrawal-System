@@ -15,7 +15,7 @@ def _chain(count=3):
     for index in range(count):
         event = {
             "id": f"event-{index}",
-            "event_type": "withdrawal_withdrawal",
+            "event_type": "withdrawal_executed",
             "actor_id": "agent-1" if index else None,
             "subject_id": "client-1",
             "detail": f"transaction-{index}",

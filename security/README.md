@@ -3,7 +3,11 @@
 Package autonome (aucune dépendance à FastAPI) utilisé par
 `backend/app/security_boundary.py`. Il ne lit aucun secret depuis le dépôt :
 toutes les clés viennent de l'environnement et une valeur absente ou malformée
-lève `SecurityConfigurationError` (HTTP 503, jamais un repli non protégé).
+lève `SecurityConfigurationError` (HTTP 503, jamais un repli non protégé). La
+réponse dit seulement `{"code":"security_misconfigured","message":"Security service is
+not configured"}` ; le nom de la variable manquante n'apparaît que dans les journaux
+du serveur (E3-7). L'application démarre sans clés (tests, développement) : le
+refus a lieu à la première opération qui en a besoin.
 
 ## Contenu
 
@@ -15,13 +19,13 @@ lève `SecurityConfigurationError` (HTTP 503, jamais un repli non protégé).
 | `encryption/key_management.py` | Clés versionnées `{"v1": base64}`, rotation sans réécriture, refus d'une version inconnue. |
 | `authentication/password_hashing.py` | Argon2id (19 MiB, 2 passes) ; vérification bcrypt des lignes héritées. |
 | `authentication/jwt_handler.py` | HS256 uniquement, `exp/iat/iss/aud/sub/jti/typ` obligatoires, pas d'`alg: none`. |
-| `authentication/atm_auth.py` | Signature HMAC-SHA256 `atm_id \| timestamp \| nonce \| méthode \| chemin`, dérive d'horloge, nonce à usage unique. |
+| `authentication/atm_auth.py` | Signature HMAC-SHA256 `atm_id \| timestamp \| nonce \| méthode \| chemin`, dérive d'horloge, nonce à usage unique. DAB inconnu et signature fausse : même erreur « Invalid ATM authentication », même calcul HMAC (E3-13). |
 | `authentication/authentication.py` | Vérification des identifiants, jetons d'accès et d'approbation liés à une opération. |
 | `authorization/` | Rôles `agent`/`supervisor`/`auditor`/`admin` et matrice de permissions explicite, seule source des gardes des routes (`backend.app.security_boundary.require`). |
 | `anti_replay/challenge.py` | Nonce de défi, empreinte de liaison (client, compte, DAB, montant, expiration). |
 | `anti_replay/nonce_manager.py` | Mémoire de nonces à TTL (usage unique). |
 | `transaction_security/transaction_integrity.py` | Empreinte déterministe + signature de la transaction exacte (montant, compte, session, clé d'idempotence) et de l'approbation superviseur. |
-| `totp/totp_service.py` | RFC 6238 sans dépendance externe, anti-rejeu par pas de temps, URI `otpauth://`. |
+| `totp/totp_service.py` | RFC 6238 sans dépendance externe, anti-rejeu par pas de temps, URI `otpauth://` (libellé = `client_id`, jamais la CNIE, E3-8). |
 | `audit/audit_logger.py` | HMAC chaîné : chaque événement couvre le HMAC du précédent. |
 | `audit/audit_integrity.py` | Vérification de la chaîne (altération, suppression, réordonnancement). |
 | `rate_limiting/limiter.py` | Fenêtre fixe par clé (connexions, codes TOTP). |

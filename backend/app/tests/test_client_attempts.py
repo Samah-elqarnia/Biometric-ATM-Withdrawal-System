@@ -194,6 +194,8 @@ def test_invalid_limit_settings_fail_explicitly(context, enrolled, monkeypatch, 
     for response in (_new_challenge(context, enrolled), verify(context, enrolled, issued)):
         assert response.status_code == 500
         assert response.json()["detail"]["code"] == "server_misconfigured"
-        assert name in response.json()["detail"]["message"]
+        assert response.json()["detail"]["message"] == "Server misconfiguration"
+        assert name not in response.text
     assert "invalid CLIENT_* setting" in caplog.text
+    assert name in caplog.text  # the server log says which variable
     assert f"={value}" not in caplog.text and f" {value}" not in caplog.text

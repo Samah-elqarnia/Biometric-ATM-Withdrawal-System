@@ -6,6 +6,7 @@ from backend.app.schemas.security import AuditEventOut
 from backend.app.security_boundary import Actor, require
 from security.authorization import Permission
 from backend.app.services.audit_service import events_page, verify_stored_chain
+from security.config import audit_hmac_key
 
 router = APIRouter()
 
@@ -24,4 +25,7 @@ def events(
 def integrity(
     db: Session = Depends(get_db), actor: Actor = Depends(require(Permission.VIEW_AUDIT)),
 ) -> dict:
+    # A missing AUDIT_HMAC_KEY is a server misconfiguration (503
+    # security_misconfigured, G9 retouch), not a report saying the chain is broken.
+    audit_hmac_key()
     return verify_stored_chain(db)
