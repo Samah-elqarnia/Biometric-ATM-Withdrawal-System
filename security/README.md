@@ -19,7 +19,7 @@ refus a lieu à la première opération qui en a besoin.
 | `encryption/key_management.py` | Clés versionnées `{"v1": base64}`, rotation sans réécriture, refus d'une version inconnue. |
 | `authentication/password_hashing.py` | Argon2id (19 MiB, 2 passes) ; vérification bcrypt des lignes héritées. |
 | `authentication/jwt_handler.py` | HS256 uniquement, `exp/iat/iss/aud/sub/jti/typ` obligatoires, pas d'`alg: none`. |
-| `authentication/atm_auth.py` | Signature HMAC-SHA256 `atm_id \| timestamp \| nonce \| méthode \| chemin`, dérive d'horloge, nonce à usage unique. DAB inconnu et signature fausse : même erreur « Invalid ATM authentication », même calcul HMAC (E3-13). |
+| `authentication/atm_auth.py` | Signature HMAC-SHA256 du texte `atm_id\ntimestamp\nnonce\nMÉTHODE\nchemin` (champs séparés par des sauts de ligne, voir « Textes canoniques » ci-dessous), dérive d'horloge, nonce à usage unique. DAB inconnu et signature fausse : même erreur « Invalid ATM authentication », même calcul HMAC (E3-13). |
 | `authentication/authentication.py` | Vérification des identifiants, jetons d'accès et d'approbation liés à une opération. |
 | `authorization/` | Rôles `agent`/`supervisor`/`auditor`/`admin` et matrice de permissions explicite, seule source des gardes des routes (`backend.app.security_boundary.require`). |
 | `anti_replay/challenge.py` | Nonce de défi, empreinte de liaison (client, compte, DAB, montant, expiration). |
@@ -51,16 +51,81 @@ Révocation (E3-6) : le `jti` d'un jeton présenté à `/auth/logout` est enregi
 Le jeton d'approbation superviseur n'est pas concerné (voir les points non corrigés de
 `docs/corrections_etudiants_2_3.md`).
 
+## Textes canoniques signés par le DAB (E3-11)
+
+Les deux signatures sont des HMAC-SHA256 en **hexadécimal minuscule**, calculés avec
+le secret du DAB (`ATM_KEYS[atm_id]`). Les champs sont séparés par un **saut de ligne**
+`\n` (jamais par `|`) ; aucun champ ne peut contenir de saut de ligne.
+
+**1. Requête DAB** (`X-ATM-Signature`, `security/authentication/atm_auth.py`) : le HMAC
+porte directement sur le texte
+
+```text
+<atm_id>\n<timestamp>\n<nonce>\n<MÉTHODE en majuscules>\n<chemin sans chaîne de requête>
+```
+
+Ni le corps ni la chaîne de requête ne sont signés (E3-5, non corrigé).
+
+**2. Transaction** (`X-Transaction-Signature`, `security/transaction_security/transaction_integrity.py`) :
+on construit le texte `withdrawal` suivi des champs **triés par nom**, au format
+`nom=valeur` ; on calcule son **SHA-256 en hexadécimal** (l'empreinte) ; on signe
+**cette chaîne hexadécimale** avec HMAC-SHA256. Le montant est **toujours écrit avec
+2 décimales** : le serveur reconstruit `amount=300.00` même si le corps JSON envoie
+`300`. Un DAB qui signe `amount=300` reçoit donc `422 integrity_failure`, et
+`amount=300.00` donne 200.
+
+Exemple vérifiable (recalculé par `security/tests/test_documented_examples.py`) avec le
+secret `demo-atm-secret-0123456789abcdef0123456789abcdef` :
+
+| Champ | Valeur |
+|---|---|
+| `atm_id` | `55555555-5555-4555-8555-555555555555` |
+| `client_id` | `11111111-1111-4111-8111-111111111111` |
+| `account_id` | `22222222-2222-4222-8222-222222222222` |
+| `session_id` (= `verification_id`) | `33333333-3333-4333-8333-333333333333` |
+| `challenge_id` | `44444444-4444-4444-8444-444444444444` |
+| `idempotency_key` | `demo-key-0001` |
+| `amount` | `300` dans le corps JSON, `300.00` dans le texte signé |
+
+```text
+withdrawal
+account_id=22222222-2222-4222-8222-222222222222
+amount=300.00
+atm_id=55555555-5555-4555-8555-555555555555
+challenge_id=44444444-4444-4444-8444-444444444444
+client_id=11111111-1111-4111-8111-111111111111
+idempotency_key=demo-key-0001
+session_id=33333333-3333-4333-8333-333333333333
+```
+
+- SHA-256 hexadécimal de ce texte (sans saut de ligne final) :
+  `7a57f7ee05ad061fc7446e2e6c4f1f8f0c28f2e2d8bd9fdc1df93fd85be0e75e`
+- `X-Transaction-Signature` = HMAC-SHA256(secret, empreinte hexadécimale) :
+  `681d1534db5f51671c011f15098a53b3a7047b95a8b36c3fd9ec7463fc19fecc`
+
+Pour la requête `POST /withdrawals/authorize` du même DAB, avec
+`X-ATM-Timestamp: 1700000000` et `X-ATM-Nonce: 0123456789abcdef0123456789abcdef`, le
+texte signé est
+`55555555-5555-4555-8555-555555555555\n1700000000\n0123456789abcdef0123456789abcdef\nPOST\n/withdrawals/authorize`
+et `X-ATM-Signature` vaut
+`a0f43aa65717b0d1f89965222bf7d81d0aa6b6838deb5673c59985261700723c`.
+
 ## Variables d'environnement
 
 Voir `.env.example` à la racine. Génération :
 
 ```bash
-python -c "import secrets; print(secrets.token_urlsafe(48))"   # JWT_SECRET, AUDIT_HMAC_KEY, SECURITY_HMAC_KEY
+python -c "import secrets; print(secrets.token_urlsafe(48))"   # JWT_SECRET, AUDIT_HMAC_KEY (et SECURITY_HMAC_KEY, réservée)
 python -m security.encryption.key_management                    # clé AES-256 base64
 ```
 
 `ATM_KEYS` est un objet JSON `{"<atm_id>": "<secret de 32+ caractères>"}`.
+
+`SECURITY_HMAC_KEY` est **réservée, non utilisée actuellement** (E3-10) :
+`security.config.security_hmac_key()` existe, mais aucun code de production ne
+l'appelle (les signatures de transaction utilisent le secret du DAB, le journal
+utilise `AUDIT_HMAC_KEY`). Elle n'est pas exigée au démarrage ; les `conftest.py` la
+définissent seulement pour garder la fonction testable.
 Aucune clé DAB, aucun secret TOTP et aucune clé AES ne doit être livré au
 navigateur ni commité.
 
