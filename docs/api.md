@@ -71,6 +71,45 @@ acceptée ; il ne compense jamais un rejet biométrique.
 - `429` quota de connexions ou de codes dépassé. `503` clé de sécurité absente
   ou malformée — jamais une autorisation.
 
+## Format des erreurs
+
+Toutes les erreurs ont **une seule forme** (`backend/app/errors.py`) :
+
+```json
+{"detail": {"code": "insufficient_balance", "message": "Insufficient balance"}}
+```
+
+- `code` est stable et destiné au programme (le frontend décide sur `code`) ;
+  `message` est un texte lisible, en anglais, inchangé par rapport à avant.
+- Le statut HTTP est conservé, ainsi que les en-têtes (`WWW-Authenticate`,
+  `Allow`, `Retry-After`…) **s'ils sont présents**. Les réponses de succès ne
+  changent pas.
+- Validation (422) : `code = "validation_error"`, `message = "Invalid request"`
+  et `errors = [{loc, msg, type}]`. La valeur soumise (`input` de Pydantic) et
+  `ctx` ne sont **jamais** renvoyées.
+- Route inconnue (404 `not_found`), mauvaise méthode (405 `method_not_allowed`,
+  avec `Allow`) et erreur interne inattendue (500 `internal_error`, sans détail)
+  suivent la même forme.
+- `docs/openapi.json` reste généré automatiquement ; le schéma
+  `HTTPValidationError` y est ajusté (`errors.py`) pour décrire cette forme réelle
+  des 422 (`detail` objet, `errors` sans `input` ni `ctx`).
+
+Codes renvoyés. La plupart sont en `snake_case` ; certains sont en **MAJUSCULES**
+(`INVALID_IMAGE`, `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY`…) parce qu'ils viennent
+tels quels du module biométrique (étudiant 1) ou du chiffrement : ils ne sont pas
+renommés, le frontend doit les comparer tels quels.
+
+| Origine | Codes |
+|---|---|
+| Sécurité (étudiant 3, inchangés) | `authentication_failed` (401), `authorization_failed` (403), `replay_detected` (409), `integrity_failure` (422), `rate_limited` (429), `security_misconfigured` (503), `security_error` (400), `totp_required` (403), `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY` (422) |
+| Biométrie (étudiant 1, inchangés) | `MODEL_ERROR`, `INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE` (422) |
+| Clients et enrôlement | `client_not_found` (404), `client_not_active` (403), `consent_required`, `cnie_required` (422), `cnie_already_enrolled` (409), `image_too_large` (413), `empty_image` (422), `server_misconfigured` (500, `DEMO_INITIAL_BALANCE` invalide) |
+| Comptes et gabarits | `account_not_found`, `template_not_found` (404), `account_not_active`, `no_active_template` (403), `client_revoked` (409) |
+| Défi, session, DAB | `challenge_not_found`, `session_not_found` (404), `atm_not_active`, `challenge_binding_mismatch`, `totp_not_enrolled` (403), `challenge_used_or_expired`, `session_used_or_expired` (409) |
+| Retraits | `invalid_amount` (422), `insufficient_balance`, `daily_limit_exceeded`, `idempotency_key_reused`, `transaction_already_executed` (409), `transaction_binding_mismatch`, `supervisor_approval_required`, `separate_roles_required` (403) |
+| Divers | `metrics_unavailable` (404), `validation_error` (422), `not_found` (404), `method_not_allowed` (405), `internal_error` (500) |
+| Repli par statut (message inconnu) | `bad_request` 400, `authentication_failed` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, `conflict` 409, `payload_too_large` 413, `unsupported_media_type` 415, `invalid_request` 422, `rate_limited` 429, `internal_error` 500, `service_unavailable` 503, sinon `http_<statut>` |
+
 ## Séquence nominale
 
 1. `POST /auth/login` (agent) → JWT.
