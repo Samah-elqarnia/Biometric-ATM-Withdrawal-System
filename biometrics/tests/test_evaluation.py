@@ -23,7 +23,11 @@ def test_eer_uses_roc_crossing_not_operating_threshold_average():
     assert result["far"] == 0
     assert result["frr"] == 0.5
     assert result["eer"] == 0.5  # at threshold 0.7, FAR == FRR
-    assert compute_roc([0.9], [0.1])[0]["far"] == 0
+    roc = compute_roc([0.9], [0.1])
+    assert roc[0]["far"] == 0
+    assert roc[0]["tpr"] == 0
+    assert roc[-1]["far"] == 1
+    assert roc[-1]["tpr"] == 1
 
 
 def test_committed_demo_thresholds_match_api_configuration():

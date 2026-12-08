@@ -18,40 +18,40 @@ def _request(context, enrolled, amount="100.00"):
     }
 
 
-def test_debit_once_even_on_retry(context, enrolled):
+def _post(context, sign, payload):
+    return context["http"].post(
+        "/withdrawals/authorize", json=payload,
+        headers={"X-Transaction-Signature": sign(payload)},
+    )
+
+
+def test_debit_once_even_on_retry(context, enrolled, sign):
     payload = _request(context, enrolled)
     http, db = context["http"], context["db"]
-    first = http.post("/withdrawals/authorize", json=payload)
-    second = http.post("/withdrawals/authorize", json=payload)
+    first = _post(context, sign, payload)
+    second = _post(context, sign, payload)
     assert first.status_code == second.status_code == 200
     assert first.json()["transaction_id"] == second.json()["transaction_id"]
     db.refresh(enrolled["account"])
     assert enrolled["account"].balance == Decimal("1400.00")
     assert db.query(Transaction).count() == 1
-    assert http.post(
-        "/withdrawals/authorize", json={**payload, "amount": "101.00"},
-    ).status_code == 409
-    assert http.post(
-        "/withdrawals/authorize", json={**payload, "idempotency_key": "new-replay-key"},
+    assert _post(context, sign, {**payload, "amount": "101.00"}).status_code == 409
+    assert _post(
+        context, sign, {**payload, "idempotency_key": "new-replay-key"},
     ).status_code == 409
 
 
-def test_binding_account_balance_and_limit(context, enrolled):
+def test_binding_account_balance_and_limit(context, enrolled, sign):
     payload = _request(context, enrolled, "200.00")
-    http = context["http"]
-    assert http.post(
-        "/withdrawals/authorize", json={**payload, "amount": "201.00"},
-    ).status_code == 403
-    assert http.post(
-        "/withdrawals/authorize", json={**payload, "account_id": "other"},
-    ).status_code == 404
+    assert _post(context, sign, {**payload, "amount": "201.00"}).status_code == 403
+    assert _post(context, sign, {**payload, "account_id": "other"}).status_code == 404
     enrolled["account"].balance = Decimal("50.00")
     context["db"].commit()
-    assert http.post("/withdrawals/authorize", json=payload).status_code == 409
+    assert _post(context, sign, payload).status_code == 409
     enrolled["account"].balance = Decimal("1500.00")
     enrolled["account"].daily_limit = Decimal("100.00")
     context["db"].commit()
-    assert http.post("/withdrawals/authorize", json=payload).status_code == 409
+    assert _post(context, sign, payload).status_code == 409
 
 
 def test_alternative_requires_two_actors_and_uses_same_rules(context, enrolled):
@@ -63,18 +63,17 @@ def test_alternative_requires_two_actors_and_uses_same_rules(context, enrolled):
     }
     assert http.post("/withdrawals/alternative", json={**payload, "cnie_checked": False}).status_code == 403
     accepted = http.post("/withdrawals/alternative", json=payload)
-    assert accepted.status_code == 200
+    assert accepted.status_code == 200, accepted.text
     assert accepted.json()["status"] == "accepted"
     assert http.post("/withdrawals/alternative", json=payload).json() == accepted.json()
 
 
-def test_daily_limit_includes_prior_withdrawals(context, enrolled):
-    http = context["http"]
+def test_daily_limit_includes_prior_withdrawals(context, enrolled, sign):
     first = _request(context, enrolled, "400.00")
-    assert http.post("/withdrawals/authorize", json=first).status_code == 200
+    assert _post(context, sign, first).status_code == 200
     second = _request(context, enrolled, "400.00")
     second["idempotency_key"] = "second-unique-key"
-    assert http.post("/withdrawals/authorize", json=second).status_code == 409
+    assert _post(context, sign, second).status_code == 409
     context["db"].refresh(enrolled["account"])
     assert enrolled["account"].balance == Decimal("1100.00")
 
@@ -86,4 +85,4 @@ def test_alternative_fails_closed_without_supervisor_proof(context, enrolled):
         "amount": "50.00", "idempotency_key": "fallback-blocked-key",
         "cnie_checked": True,
     })
-    assert result.status_code == 503
+    assert result.status_code == 401

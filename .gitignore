@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 __pycache__/
@@ -13,12 +15,15 @@ models/*.onnx
 models/*.h5
 models/*.pt
 *.sqlite
+*.db
 *.log
 *.key
 *.pem
 *.p12
 *.crt
+certs/
 *.jpg
 *.jpeg
 *.png
 *.bmp
+*.pdf

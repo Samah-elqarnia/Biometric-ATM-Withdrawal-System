@@ -7,7 +7,26 @@ from sqlalchemy.orm import Session
 
 from backend.app.models import Account, Transaction
 from backend.app.services.account_service import require_active
+from backend.app.services.audit_service import record
 from backend.app.services.withdrawal_service import debit
+from security.transaction_security.transaction_integrity import operation_digest
+
+
+def operation_digest_for(
+    client_id: str,
+    account_id: str,
+    amount: Decimal | str,
+    idempotency_key: str,
+    cnie_checked: bool,
+) -> str:
+    """Digest the supervisor signs; recomputed by the route from the request."""
+    return operation_digest("alternative", {
+        "client_id": client_id,
+        "account_id": account_id,
+        "amount": amount,
+        "idempotency_key": idempotency_key,
+        "cnie_checked": cnie_checked,
+    })
 
 
 def alternative(
@@ -31,6 +50,10 @@ def alternative(
             return existing
         raise HTTPException(409, "Idempotency key reused")
     require_active(db, client_id, account_id)
+    record(
+        db, "supervisor_approval_used", actor_id=supervisor_id, subject_id=client_id,
+        detail=idempotency_key,
+    )
     transaction = debit(
         db, account, amount, idempotency_key,
         atm_id=None, challenge_id=None, kind="alternative",
