@@ -476,3 +476,126 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
   ```
 - **À valider par l'étudiant 2**, et par l'étudiant 4 pour la note CORS et le format des montants dans
   `api.js`.
+
+---
+
+## G7. E3-3 : les connexions réussies ne consomment plus le quota par IP, et le 429 porte `Retry-After`
+
+- **Identifiant de l'audit** : E3-3 (étudiant 3).
+- **Historique** : le premier tour de ce groupe (« ne compter que les échecs », avec `check()` puis `hit()`,
+  et une remise à zéro de l'IP après un succès) a été **refusé** par la relecture, à cause de deux failles
+  décrites plus bas. Cette section décrit la version corrigée : « réservation puis remboursement au
+  succès ».
+- **Fichiers modifiés** :
+  - `security/rate_limiting/limiter.py` : nouvelles méthodes `refund()`, `check()` et `retry_after()`.
+    L'erreur `RateLimitError` porte les secondes restantes. `hit()` garde son comportement et renvoie en
+    plus le début de la fenêtre où il a compté (les autres appelants, comme le TOTP, l'ignorent).
+    `check()` n'est **plus utilisé par `/auth/login`** depuis le tour 2 : il est conservé pour l'API du
+    limiteur et ses tests ;
+  - `security/errors.py` : attribut `RateLimitError.retry_after` (par défaut `None`) ;
+  - `backend/app/security_boundary.py` : `http_error` ajoute `Retry-After` quand l'erreur le porte ;
+  - `backend/app/routers/auth.py` : `/auth/login` réserve, puis rembourse au succès ;
+  - `backend/app/tests/test_login_limits.py` (nouveau, 11 tests) et `security/tests/test_rate_limiting.py`
+    (3 tests ajoutés) ;
+  - `security/README.md` et `backend/README.md` : quotas, et note sur le proxy.
+- **Avant le groupe** : `/auth/login` faisait `hit()` sur l'IP (20 par fenêtre de 5 min), puis sur le
+  compte (5), **avant** de vérifier le mot de passe. Le compte était remis à zéro après un succès, mais
+  l'IP jamais : 20 connexions **réussies** depuis la même IP donnaient un 429, et derrière nginx toute
+  l'agence partage cette IP.
+- **Ce qui a changé : réservation puis remboursement au succès** :
+  1. **Au début de la requête**, avant Argon2, `LOGIN_IP_LIMITER.hit(ip)` puis `LOGIN_LIMITER.hit(compte)`
+     : la réservation se fait comme avant le groupe, de façon atomique, sous le verrou du limiteur.
+     - Si l'IP est épuisée : 429, `staff_login_blocked`, et le compte n'est pas touché.
+     - Si le compte est épuisé : 429, `staff_login_blocked`, et l'unité d'IP de **cette** requête est
+       rendue (`refund`). Une tentative refusée sans vérification de mot de passe ne coûte donc rien à
+       l'IP.
+  2. **Échec** (mot de passe faux, utilisateur inconnu, compte inactif) : rien de plus, l'essai est déjà
+     compté. `staff_login_failed` est écrit comme avant.
+  3. **Succès** : `LOGIN_LIMITER.reset(compte)`, donc le compte légitime repart à zéro comme avant, et
+     `LOGIN_IP_LIMITER.refund(ip)`, qui rend **uniquement** l'unité réservée par cette requête. Le compteur
+     d'IP n'est **jamais** remis à zéro.
+  4. **`refund(key, window_start=None)`** retire 1 sous le même verrou que `hit()`. Il ne descend jamais
+     sous 0, n'a aucun effet sur une clé inconnue ou une fenêtre expirée, et ne déplace pas le début de la
+     fenêtre. `/auth/login` lui passe la valeur renvoyée par `hit()` : une unité n'est rendue qu'à la
+     fenêtre qui l'a réservée. Si la fenêtre a changé pendant la requête, une requête lente ne peut pas
+     retirer un échec de la nouvelle fenêtre. `refund(key)` sans fenêtre garde son comportement.
+  5. **429** : le corps garde la même forme, `{"detail":{"code":"rate_limited","message":"Too many
+     attempts; retry in N seconds"}}`. N est le temps **restant** de la fenêtre, et l'en-tête
+     `Retry-After: N` est ajouté.
+     - Comme `http_error` est commun, le 429 du limiteur TOTP (`/auth/totp/verify`) reçoit aussi
+       `Retry-After`.
+  6. **Effets** :
+     - les succès ne consomment rien : 25 connexions de suite donnent 25 × 200, ce qui est l'objectif de
+       E3-3 ;
+     - les échecs d'une IP restent sur une fenêtre fixe que personne ne peut vider ;
+     - plus aucune course n'est possible.
+- **Pourquoi pas la version du premier tour** :
+  - **Course** : `check()` ne comptait rien et `hit()` n'intervenait qu'après Argon2. Des requêtes
+    simultanées passaient donc toutes `check()` avant qu'une seule soit comptée : 40 mauvais mots de passe
+    simultanés donnaient 40 × 401. Réserver d'abord rend l'opération atomique.
+  - **Spraying** : remettre l'IP à zéro après un succès permettait à quelqu'un qui possède **un** compte
+    valide d'effacer ses échecs. Avec 19 échecs puis 1 succès, le compteur repartait de zéro. Dans un
+    spraying (un mot de passe, beaucoup de comptes), chaque compte ne subit qu'un échec et la limite par
+    compte ne se déclenche jamais : environ 50 000 essais par heure depuis une seule IP, au lieu de 240.
+    Le remboursement ne rend que l'unité de la requête réussie.
+- **Non corrigé dans ce groupe** : la lecture de `X-Forwarded-For`. L'en-tête est falsifiable : le lire
+  dans le code permettrait de contourner le limiteur par IP. La procédure est documentée à la place (dans
+  `backend/README.md` et `security/README.md`) : derrière nginx, lancer uvicorn avec `--proxy-headers
+  --forwarded-allow-ips=<IP du proxy>` pour que `request.client.host` soit l'IP réelle, et jamais avec
+  `'*'`.
+- **Comment tester** :
+  ```bash
+  python -m pytest -q -p no:cacheprovider backend/app/tests/test_login_limits.py security/tests/test_rate_limiting.py
+  ```
+  Les tests utilisent des limiteurs neufs avec une horloge simulée.
+  - **Connexions réussies** : 25 de suite depuis la même IP donnent 25 × 200, sans aucun
+    `staff_login_blocked`.
+  - **Blocage** : 5 échecs donnent 5 × 401, puis un 429 (même avec le bon mot de passe) avec
+    `Retry-After` égal au temps restant. On compte 5 `staff_login_failed` et 1 `staff_login_blocked`, et
+    la chaîne d'audit reste valide.
+  - **Fenêtre** : le blocage se lève à son expiration.
+  - **Succès** : il remet le compte à zéro, mais l'IP garde ses échecs ; seule l'unité de la requête
+    réussie est rendue.
+  - **Anti-spraying** : avec des succès intercalés, le 429 tombe quand même au 21e échec depuis la même
+    IP, et même le compte valide est refusé jusqu'à la fin de la fenêtre.
+  - **Compte bloqué** : les tentatives qu'il refuse ne consomment pas le quota d'IP.
+  - **Concurrence** : 20 requêtes simultanées avec un mauvais mot de passe, et une vérification ralentie à
+    0,3 s pour simuler Argon2, donnent au plus 5 × 401, le reste en 429. Ce test vise la course du
+    tour 1, où toutes les requêtes passaient `check()` pendant la pause ; il n'a pas été rejoué sur cette
+    version, non conservée. La relecture a mesuré la course sur le vrai serveur : 40 × 401 au tour 1,
+    5 × 401 et 35 × 429 au tour 2.
+  - **Échecs comptés** : un utilisateur inconnu et un compte inactif comptent comme des échecs.
+  - **Isolation** : des échecs sur A ne bloquent pas B depuis une autre IP.
+  - **Limite par IP** : 20 échecs sur des noms différents donnent un 429 pour cette IP seulement.
+  - **TOTP** : le 429 de `/auth/totp/verify` porte `Retry-After`.
+  - **`refund`** : jamais sous 0, sans effet sur une clé inconnue ou une fenêtre expirée, et le début de
+    fenêtre est conservé. Lié à sa fenêtre : `hit`, puis l'horloge avance au-delà de la fenêtre, puis
+    5 `hit`, puis `refund` avec l'ancienne fenêtre, et le compteur reste à 5. `check()` ne compte rien.
+  - **Parcours réel** (curl, même IP) :
+    - 22 connexions réussies de suite → **22 × 200** ;
+    - 40 mauvais mots de passe **simultanés** sur `supervisor1` → **5 × 401 et 35 × 429**,
+      `retry-after: 300` ;
+    - **mini spraying** : 30 tentatives en échec sur des comptes inconnus et sur `agent1`, avec un
+      succès `admin1` toutes les 5 tentatives :
+      - `agent1` passe en 429 après ses 5 échecs (limite par compte, IP remboursée) ;
+      - le 429 de l'IP tombe à la **21e tentative en échec comptée sur l'IP** ;
+      - les succès `admin1` qui suivent sont eux aussi refusés.
+- **Commit suggéré** :
+  ```
+  fix(securite): count only failed logins in the IP rate limiter and send Retry-After (E3-3)
+  ```
+- **À valider par l'étudiant 3.**
+
+---
+
+## Points non corrigés (récapitulatif)
+
+| Point | Groupe | Raison |
+|---|---|---|
+| Lecture de `X-Forwarded-For` pour l'IP réelle du client | G7 (E3-3) | En-tête falsifiable : le lire dans le code permettrait de contourner le limiteur par IP. À la place, uvicorn doit être lancé avec `--proxy-headers --forwarded-allow-ips=<IP du proxy>` (documenté). |
+| Réécriture des anciens événements d'audit qui liaient le pseudonyme au client | G4 (E2-7) | Journal en ajout seul et chaîné par HMAC : les réécrire casserait la chaîne. Recréer la base de démonstration. |
+| Journalisation des refus levés hors des services (rôles séparés dans le routeur, approbation superviseur, signature et authentification du DAB) | G4 (E2-6) | Hors du périmètre du groupe (étudiant 3) ; à traiter avec les groupes sécurité. |
+| Test PostgreSQL de `/verify` concurrents dans le dépôt | G5 (E2-3) | Il demanderait la biométrie et le chiffrement dans des threads ; le reviewer l'a vérifié à part (5 `/verify` simultanés : compteur exact, aucun interblocage). |
+| Schéma OpenAPI des requêtes préalables CORS refusées (400 en texte brut) | G6 (E2-1) | Réponse standard de Starlette, lue seulement par le navigateur ; non modifiée. |
+| E2-9, E2-10, E2-13, E2-14, E2-15, E2-17 | — | Hors de la liste des groupes 1 à 6. |
+| Un compte **inactif** avec le **bon** mot de passe répond « Account is not active » (401), ce qui révèle que le compte existe et que le mot de passe est juste | G7 (suggestion de la relecture) | Comportement antérieur aux corrections, qui relève de l'étudiant 3 : répondre « Invalid credentials » dans ce cas aussi. |

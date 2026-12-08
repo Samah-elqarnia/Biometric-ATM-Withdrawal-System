@@ -55,6 +55,19 @@ Un 500 inattendu (`internal_error`) revient **sans** `Access-Control-Allow-Origi
 le navigateur affiche alors une erreur CORS. Le déploiement nginx, en même origine,
 n'est pas concerné.
 
+## Derrière un proxy (nginx)
+
+Derrière nginx (ou tout proxy), lancer uvicorn avec
+`--proxy-headers --forwarded-allow-ips=<IP du proxy>` pour que `request.client.host`
+soit l'IP réelle du poste ; sinon toute l'agence partage l'IP du proxy pour le
+limiteur par IP. Ne jamais mettre `--forwarded-allow-ips='*'` : `X-Forwarded-For`
+est falsifiable par le client. Le code ne lit pas cet en-tête lui-même.
+Exemple : `uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --proxy-headers
+--forwarded-allow-ips=172.18.0.10`. Connexions du personnel : 5 échecs par compte et
+20 par IP par fenêtre ; chaque tentative réserve une unité avant Argon2 et un succès
+rembourse la sienne (les succès ne consomment donc rien, les échecs d'une IP ne sont
+jamais effacés) ; le 429 porte `Retry-After`.
+
 ## PostgreSQL (base locale fictive uniquement)
 
 Créer une base PostgreSQL locale et fournir `DATABASE_URL` (cf. `.env.example`).

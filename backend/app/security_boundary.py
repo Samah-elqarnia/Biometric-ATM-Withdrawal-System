@@ -64,8 +64,11 @@ class SupervisorApproval:
 
 
 def http_error(exc: SecurityError, *, authenticate: bool = False) -> HTTPException:
-    headers = {"WWW-Authenticate": "Bearer"} if authenticate else None
-    return HTTPException(exc.status_code, exc.as_detail(), headers=headers)
+    headers = {"WWW-Authenticate": "Bearer"} if authenticate else {}
+    retry_after = getattr(exc, "retry_after", None)
+    if retry_after:
+        headers["Retry-After"] = str(retry_after)  # 429 rate_limited (E3-3)
+    return HTTPException(exc.status_code, exc.as_detail(), headers=headers or None)
 
 
 def _unauthorized(message: str) -> HTTPException:
