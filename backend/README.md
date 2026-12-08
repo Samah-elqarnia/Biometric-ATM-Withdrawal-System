@@ -54,9 +54,14 @@ python -m backend.seed
 python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
-La base est migrée par `alembic/versions/0001_initial.py` puis
-`0002_security.py` (second facteur de session, ordre d'audit). Après chaque
-enrôlement fictif, `backend.seed` place les comptes `DEMO-*` à 5000 DH et un
+La base est migrée par `alembic/versions/0001_initial.py`, puis
+`0002_security.py` (second facteur de session, ordre d'audit), puis
+`0003_client_failed_verifications.py` (compteur d'échecs biométriques par client).
+Après `CLIENT_MAX_FAILED_VERIFICATIONS` échecs (3 par défaut) depuis le dernier
+succès, `/auth/challenge` répond `429 fallback_required` avec `Retry-After` ; le
+blocage se lève `CLIENT_FAILED_WINDOW_SECONDS` (900 s) après le dernier échec, ou
+à la réactivation du compte par un superviseur ; le secours en agence reste possible.
+Après chaque enrôlement fictif, `backend.seed` place les comptes `DEMO-*` à 5000 DH et un
 plafond à 2000 DH ; il crée aussi un DAB fictif **sans aucun secret**.
 Répéter le seed réinitialise les soldes fictifs : ne jamais le lancer sur une
 base réelle. Avec `SEED_STAFF_PASSWORD` (12 caractères minimum), le seed crée

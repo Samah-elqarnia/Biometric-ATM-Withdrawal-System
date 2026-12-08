@@ -68,7 +68,9 @@ acceptée ; il ne compense jamais un rejet biométrique.
   rejoué, transaction différente avec la même clé.
 - `413` image > 10 Mo. `422` champ/image invalide, gabarit altéré
   (`TEMPLATE_INTEGRITY`), signature de transaction ne correspondant pas au corps.
-- `429` quota de connexions ou de codes dépassé. `503` clé de sécurité absente
+- `429` quota de connexions ou de codes dépassé ; `fallback_required` (avec
+  `Retry-After`) sur `/auth/challenge` et `/verify` quand le client a atteint
+  `CLIENT_MAX_FAILED_VERIFICATIONS` échecs biométriques (voir « Limite d'essais »). `503` clé de sécurité absente
   ou malformée — jamais une autorisation.
 
 ## Format des erreurs
@@ -105,10 +107,25 @@ renommés, le frontend doit les comparer tels quels.
 | Biométrie (étudiant 1, inchangés) | `MODEL_ERROR`, `INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE` (422) |
 | Clients et enrôlement | `client_not_found` (404), `client_not_active` (403), `consent_required`, `cnie_required` (422), `cnie_already_enrolled` (409), `image_too_large` (413), `empty_image` (422), `server_misconfigured` (500, `DEMO_INITIAL_BALANCE` invalide) |
 | Comptes et gabarits | `account_not_found`, `template_not_found` (404), `account_not_active`, `no_active_template` (403), `client_revoked` (409) |
-| Défi, session, DAB | `challenge_not_found`, `session_not_found` (404), `atm_not_active`, `challenge_binding_mismatch`, `totp_not_enrolled` (403), `challenge_used_or_expired`, `session_used_or_expired` (409) |
+| Défi, session, DAB | `fallback_required` (429, avec `Retry-After`), `challenge_not_found`, `session_not_found` (404), `atm_not_active`, `challenge_binding_mismatch`, `totp_not_enrolled` (403), `challenge_used_or_expired`, `session_used_or_expired` (409) |
 | Retraits | `invalid_amount` (422), `insufficient_balance`, `daily_limit_exceeded`, `idempotency_key_reused`, `transaction_already_executed` (409), `transaction_binding_mismatch`, `supervisor_approval_required`, `separate_roles_required` (403) |
 | Divers | `metrics_unavailable` (404), `validation_error` (422), `not_found` (404), `method_not_allowed` (405), `internal_error` (500) |
 | Repli par statut (message inconnu) | `bad_request` 400, `authentication_failed` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, `conflict` 409, `payload_too_large` 413, `unsupported_media_type` 415, `invalid_request` 422, `rate_limited` 429, `internal_error` 500, `service_unavailable` 503, sinon `http_<statut>` |
+
+## Limite d'essais biométriques par client
+
+- Au plus `CLIENT_MAX_FAILED_VERIFICATIONS` (3) échecs biométriques par **client**,
+  tous défis confondus, depuis le dernier succès. Une image refusée compte comme un
+  échec. Un succès remet le compteur à zéro.
+- Le seuil atteint : le défi en cours passe à `blocked`, puis `/auth/challenge` (et
+  `/verify` sur un défi encore ouvert) répond
+  `429 {"detail":{"code":"fallback_required","message":"Too many failed attempts: please visit a branch"}}`
+  avec `Retry-After` (secondes). La réponse de succès de `/verify` ne change pas
+  (aucun compteur, aucun score).
+- Le blocage se lève `CLIENT_FAILED_WINDOW_SECONDS` (900 s) après le dernier échec,
+  ou à la réactivation du compte par un superviseur. Le retrait de secours
+  (`/withdrawals/alternative`) reste possible pendant le blocage.
+- La limite de 3 essais **par défi** est conservée.
 
 ## Journal d'audit (`GET /audit/events`)
 
@@ -120,6 +137,9 @@ renommés, le frontend doit les comparer tels quels.
 - Connexions du personnel (inchangées) : `staff_login` met l'utilisateur dans `actor_id`
   et laisse `subject_id` vide ; `staff_login_failed` met l'utilisateur (s'il existe) dans
   `subject_id` ; `staff_login_blocked` n'a pas de sujet.
+- Limite d'essais : `verification_rejected`, `challenge_blocked` (detail = défi),
+  `client_blocked` (seuil atteint), `challenge_refused_fallback_required` (actor = DAB)
+  et `verification_refused_fallback_required` (detail = défi).
 - Un retrait refusé (DAB ou secours) produit `withdrawal_refused`, avec
   `detail = "<withdrawal|alternative>:<code d'erreur>:<id du défi ou clé d'idempotence>"`
   (ex. `withdrawal:insufficient_balance:<challenge_id>`), `actor_id` = DAB ou agent,

@@ -12,6 +12,24 @@ MAX_ATTEMPTS = 3
 TOTP_THRESHOLD = Decimal(os.getenv("TOTP_THRESHOLD_DH", "1000"))
 
 
+def _positive_int(name: str, default: str) -> int:
+    """Integer >= 1 from the environment; anything else raises ValueError."""
+    raw = os.getenv(name, default).strip() or default
+    if not raw.isdigit() or int(raw) < 1:
+        raise ValueError(f"{name} must be an integer >= 1")
+    return int(raw)
+
+
+def client_max_failed_verifications() -> int:
+    """Biometric failures allowed per client before branch fallback (E2-3)."""
+    return _positive_int("CLIENT_MAX_FAILED_VERIFICATIONS", "3")
+
+
+def client_failed_window_seconds() -> int:
+    """Failures older than this (since the last failure) no longer count."""
+    return _positive_int("CLIENT_FAILED_WINDOW_SECONDS", "900")
+
+
 def metrics_enabled() -> bool:
     """Synthetic evaluation metrics are a development-only dashboard."""
     return os.getenv("ENABLE_EVALUATION_METRICS") == "1"

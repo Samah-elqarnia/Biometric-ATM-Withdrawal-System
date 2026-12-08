@@ -267,3 +267,116 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
   ```
 - **À valider par l'étudiant 2**, et par **l'étudiant 3** pour le journal : convention `subject_id` et
   écriture après annulation.
+
+---
+
+## G5. E2-3 (et E3-4) : au plus 3 échecs biométriques PAR CLIENT, puis orientation vers le secours
+
+- **Identifiants de l'audit** : E2-3 (important), lié à E3-4 (étudiant 3).
+- **Fichiers modifiés** :
+  - `backend/alembic/versions/0003_client_failed_verifications.py` (nouveau) : migration `0003_client_failures` ;
+  - `backend/app/models/client.py` : colonnes `failed_verifications` et `last_failed_at` ;
+  - `backend/app/config.py` : `client_max_failed_verifications()` et `client_failed_window_seconds()` ;
+  - `backend/app/services/withdrawal_service.py` : contrôle dans `create_challenge` et `verify_challenge`,
+    comptage des échecs, journalisation ;
+  - `backend/app/services/lifecycle_service.py` : la réactivation remet le compteur à zéro ;
+  - `backend/app/tests/test_client_attempts.py` (nouveau) : 22 tests (dont cas paramétrés) ;
+  - `backend/app/tests/test_verification.py` : deux tests existants **réordonnés**, sans changer leurs
+    assertions (voir plus bas) ;
+  - `.env.example`, `backend/README.md`, `docs/api.md`.
+- **Ce qui a changé** :
+  1. **Configuration** :
+     - `CLIENT_MAX_FAILED_VERIFICATIONS` : 3 par défaut ;
+     - `CLIENT_FAILED_WINDOW_SECONDS` : 900 par défaut.
+
+     Elles sont relues à chaque appel, comme `DEMO_INITIAL_BALANCE`. Chacune doit être un entier ≥ 1 ;
+     sinon `/auth/challenge` et `/verify` répondent `500 server_misconfigured`, avec une ligne de journal
+     côté serveur qui ne contient pas la valeur.
+  2. **Comptage** : chaque échec biométrique du client compte, quel que soit le défi. Un refus de
+     décision compte, une erreur de **capture** aussi (`INVALID_IMAGE`, `LOW_IMAGE_QUALITY`,
+     `FACE_NOT_DETECTED`, `FINGERPRINT_UNREADABLE` ; les 413 et images vides sont refusés avant).
+     Une erreur **côté serveur** (`TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY`, `MODEL_ERROR`,
+     `INVALID_TEMPLATE`, erreurs de sécurité, tout 5xx) ne compte **pas** contre le client : liste
+     blanche `CLIENT_CAPTURE_ERRORS`. Elle compte toujours pour la limite par défi, comme avant.
+     - Les échecs comptés sont ceux depuis le **dernier succès** : un succès remet le compteur à zéro.
+     - La fenêtre glisse à partir du **dernier échec** : si le dernier échec date de plus de
+       `CLIENT_FAILED_WINDOW_SECONDS`, le compteur repart de zéro. Le blocage se lève donc tout seul
+       900 s après le dernier échec.
+     - Une réactivation du compte par un superviseur (`/accounts/{id}/reactivate`) remet aussi le
+       compteur à zéro.
+  3. **Seuil atteint** (3e échec) : le défi en cours passe à `blocked`, puis :
+     - `/auth/challenge` répond
+       `429 {"detail":{"code":"fallback_required","message":"Too many failed attempts: please visit a branch"}}`
+       avec l'en-tête `Retry-After` (secondes restantes) ;
+     - `/verify` sur un défi **déjà émis** et encore ouvert répond pareil, et ce défi passe à `blocked`.
+       Sans cela, un défi obtenu avant le blocage aurait encore permis des essais.
+     - Le message est neutre : il ne donne ni nombre d'essais ni score.
+  4. **`/verify` inchangé** : la réponse de succès reste `{verification_id, decision, totp_required}`. Pas
+     de champ `attempts_remaining`, pas de score.
+  5. **Secours** : `/withdrawals/alternative` ne consulte pas ce compteur. Le secours en agence reste
+     possible pour un client bloqué : c'est l'orientation voulue.
+  6. **Journal** (convention du G4 : `subject_id` = client_id, pas de pseudonyme, pas de score) :
+     - `challenge_blocked` (detail = défi) est désormais écrit **aussi** dans la branche du refus
+       biométrique ; avant, il ne l'était que pour une image refusée ;
+     - `client_blocked` (detail = défi) quand le seuil est atteint ;
+     - `challenge_refused_fallback_required` (actor = DAB) quand `/auth/challenge` refuse un client bloqué ;
+     - `verification_refused_fallback_required` (detail = défi) dans le cas de `/verify` décrit au point 3.
+  7. La limite de 3 essais **par défi** est conservée telle quelle.
+- **Choix du stockage : migration 0003** (colonnes sur `clients`), plutôt qu'un calcul à partir des
+  `auth_challenges` ou du journal :
+  - `/verify` verrouille la ligne du client (`SELECT … FOR UPDATE`) avant de compter. Deux vérifications
+    simultanées sur deux défis du même client sont donc sérialisées et ne peuvent pas dépasser la limite.
+    Un comptage dérivé n'aurait pas de ligne unique à verrouiller.
+  - `auth_challenges.attempts` compte aussi les succès et ne date pas chaque échec. Le journal, lui, ne
+    trace pas les échecs d'image comme des refus, et dépendre de son contenu pour une décision de
+    sécurité le couplerait à la convention d'audit.
+  - Verrous : `/verify` verrouille le défi, puis le client, puis l'audit ; `/accounts/{id}/reactivate`
+    écrit le client puis le compte ; `/withdrawals/authorize` ne verrouille jamais le client. Il n'y a
+    donc pas de cycle de verrous.
+  - 0001 et 0002 ne sont pas modifiées. La migration est réversible : `downgrade` supprime les deux
+    colonnes.
+- **Tests existants mis à jour** (changement voulu) : deux tests faisaient 3 refus puis demandaient un
+  nouveau défi, ce que la nouvelle règle refuse justement.
+  - `test_both_modalities_required_and_scores_private` : le cas accepté passe avant les 3 refus.
+  - `test_three_failed_attempts_and_expiration` : le défi « expiré » est émis avant les 3 refus.
+
+  Les assertions sont identiques. La limite par défi (3 refus, puis 409) est toujours testée.
+- **Pourquoi** : la limite ne s'appliquait qu'à chaque défi. Après 3 refus et un 409, un nouveau défi
+  rendait 3 essais, sans fin : l'audit a mesuré 6 échecs sans blocage. Rien ne permettait non plus au DAB
+  d'orienter le client vers le secours (§7, « échecs répétés »).
+- **Comment tester** :
+  ```bash
+  python -m pytest -q -p no:cacheprovider backend/app/tests/test_client_attempts.py backend/app/tests/test_verification.py
+  alembic -c backend/alembic.ini upgrade head && alembic -c backend/alembic.ini downgrade -1 \
+    && alembic -c backend/alembic.ini upgrade head
+  ```
+  - **Blocage** : 3 refus répartis sur 1, 2 ou 3 défis donnent ensuite un 429 `fallback_required` avec
+    `Retry-After`, le dernier défi `blocked` et les événements attendus.
+  - **Défi déjà émis** : il est refusé en 429 une fois le client bloqué.
+  - **Succès intermédiaire** : il remet le compteur à zéro, et la forme de `/verify` est inchangée.
+  - **Fenêtre** : simulée en reculant `last_failed_at`, elle lève le blocage, et les anciens échecs ne
+    comptent plus.
+  - **Configuration** : seuil 1 et fenêtre 60 s, vérifiés ; valeurs invalides (`0`, `-1`, `abc`, `1.5`)
+    → 500 `server_misconfigured` sur `/auth/challenge` et `/verify`, journal sans la valeur.
+  - **Erreurs serveur** (`TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY`, `MODEL_ERROR`, 503) : compteur client à
+    0, défi bloqué après 3 essais, nouveau défi accepté. **Erreurs de capture** (`INVALID_IMAGE` ×3) : 429.
+  - **Isolation** : un client A bloqué ne bloque pas un client B.
+  - **Secours et réactivation** : le secours est accepté pendant le blocage, puis la réactivation
+    débloque le client.
+  - **Chaîne d'audit** : valide dans tous les cas.
+  - **Migration** : sur PostgreSQL, upgrade, puis downgrade -1, puis upgrade : OK. `alembic check` ne
+    signale que l'écart déjà connu `audit_events.sequence` (E2-13), rien sur `clients`.
+  - **Parcours réel** (curl) : 2 refus sur le défi 1 et 1 refus sur le défi 2 (faux visage) ; le défi 2
+    passe à `blocked`. Le défi suivant donne `HTTP/1.1 429` avec `retry-after: 900` et
+    `fallback_required`. Les événements sont `verification_rejected` ×3, `challenge_blocked`,
+    `client_blocked` et `challenge_refused_fallback_required`. `/audit/integrity` donne `valid: true`, et
+    le pseudonyme n'apparaît dans aucun événement.
+- **Non fait** : pas de test PostgreSQL spécifique pour deux `/verify` simultanés du même client. Il
+  demanderait le module biométrique et le chiffrement dans des threads. Le verrou `FOR UPDATE` est le même
+  mécanisme que celui déjà testé pour les débits.
+- **Commit suggéré** :
+  ```
+  fix(backend): limit biometric failures per client and direct to branch fallback (E2-3)
+  ```
+- **À valider par l'étudiant 2**, et par **l'étudiant 3** (E3-4 : code `fallback_required`, `Retry-After`
+  et événements d'audit).
