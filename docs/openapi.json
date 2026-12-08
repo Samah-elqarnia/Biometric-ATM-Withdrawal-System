@@ -1638,15 +1638,38 @@
       "HTTPValidationError": {
         "properties": {
           "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "type": "array",
-            "title": "Detail"
+            "type": "object",
+            "title": "Detail",
+            "required": [
+              "code",
+              "message",
+              "errors"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "const": "validation_error",
+                "title": "Code"
+              },
+              "message": {
+                "type": "string",
+                "title": "Message"
+              },
+              "errors": {
+                "type": "array",
+                "title": "Errors",
+                "items": {
+                  "$ref": "#/components/schemas/ValidationError"
+                }
+              }
+            }
           }
         },
         "type": "object",
-        "title": "HTTPValidationError"
+        "title": "HTTPValidationError",
+        "required": [
+          "detail"
+        ]
       },
       "LoginIn": {
         "properties": {
@@ -1808,13 +1831,6 @@
           "type": {
             "type": "string",
             "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
           }
         },
         "type": "object",

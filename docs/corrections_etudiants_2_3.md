@@ -118,3 +118,67 @@ TEST_DATABASE_URL=postgresql+psycopg://atm:atm@localhost:55435/atm \
   fix(backend): configurable fictional opening balance at enrollment (E2-4, DEMO_INITIAL_BALANCE)
   ```
 - **À valider par l'étudiant 2.**
+
+---
+
+## G3. E2-5 : un format d'erreur unique
+
+- **Identifiant de l'audit** : E2-5 (important).
+- **Fichiers modifiés** :
+  - `backend/app/errors.py` (nouveau) : gestionnaires d'exceptions globaux, table message → code,
+    ajustement du schéma OpenAPI des 422 ;
+  - `backend/app/main.py` : appel à `install_error_handlers(app)` ;
+  - `backend/app/services/enrollment_service.py` : le 500 `DEMO_INITIAL_BALANCE` (G2) porte désormais
+    directement le code `server_misconfigured` (son message contient la cause, donc il ne pouvait pas
+    figurer dans la table) ;
+  - `backend/app/tests/test_enrollment.py` : test G2 adapté (`detail.code` / `detail.message`) ;
+  - `backend/app/tests/test_errors.py` (nouveau) : 8 tests ;
+  - `docs/api.md` : section « Format des erreurs » avec la liste des codes ;
+  - `docs/openapi.json` (régénéré : seuls `HTTPValidationError` et `ValidationError` changent).
+- **Ce qui a changé** : toutes les erreurs ont la forme `{"detail": {"code": "...", "message": "..."}}`.
+  1. `HTTPException` avec un `detail` texte : le message est **gardé tel quel** et un `code` stable est
+     ajouté via la table `MESSAGE_CODES` (33 messages du backend, plus `Not Found` et `Method Not Allowed`
+     de Starlette), avec un repli par statut (`not_found`, `conflict`, `forbidden`,
+     `payload_too_large`…, sinon `http_<statut>`). Statut et en-têtes (`WWW-Authenticate`, `Allow`,
+     `Retry-After`) conservés.
+  2. `HTTPException` dont le `detail` est déjà `{code, message}` (sécurité, biométrie, `totp_required`) :
+     inchangée.
+  3. Validation (422) : `{"detail": {"code": "validation_error", "message": "Invalid request",
+     "errors": [{loc, msg, type}]}}`. Les champs `input` (valeur soumise) et `ctx` de Pydantic sont
+     supprimés : la requête n'est plus renvoyée en écho.
+  4. 404 (route inconnue) et 405 (mauvaise méthode, en-tête `Allow` gardé) de Starlette suivent la même
+     forme. Une exception inattendue donne `500 {"code": "internal_error", "message": "Internal server
+     error"}` sans aucun détail interne (la trace reste dans les journaux du serveur).
+  5. Aucune réponse de succès ne change (dont `/verify` et l'enrôlement), aucun statut HTTP ne change, aucun
+     message ne change.
+  6. OpenAPI : la génération reste automatique, mais `install_error_handlers` enveloppe `app.openapi` pour
+     que `HTTPValidationError` décrive la forme réelle des 422 (`detail` objet `{code, message, errors}`)
+     et que `ValidationError` ne liste plus `input` ni `ctx`. `docs/openapi.json` est régénéré : seuls ces
+     deux schémas changent (aucune route, aucune réponse de succès).
+  7. Codes en MAJUSCULES (`INVALID_IMAGE`, `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY`…) : ils viennent du
+     module biométrique ou du chiffrement et ne sont pas renommés ; c'est signalé dans `docs/api.md`.
+- **Pourquoi** : trois formes d'erreur coexistaient (`{"detail": "texte"}`, `{"detail": {code, message}}`
+  et la liste Pydantic), ce qui obligeait le frontend à toutes les gérer et à comparer des textes anglais.
+  La liste Pydantic renvoyait aussi la valeur soumise (`input`).
+- **Comment tester** :
+  ```bash
+  python -m pytest -q -p no:cacheprovider backend/app/tests/test_errors.py
+  ```
+  Les tests vérifient : code dérivé et message conservé (409 `cnie_already_enrolled`, 404
+  `client_not_found`) ; forme structurée inchangée et `WWW-Authenticate` conservé (401) ; 422 sans
+  `input` ni valeur soumise, en query et en JSON ; 404 de route inconnue et 405 avec `Allow` ;
+  `Retry-After` conservé, repli par statut pour un message inconnu, 500 sans détail interne (petite
+  application de test) ; **analyse `ast` de tous les appels `HTTPException(...)` du backend** (detail
+  positionnel ou `detail=`) : un texte littéral doit être dans la table, sinon le detail doit être un
+  `{code, message}` littéral ou `exc.as_detail()` ; une f-string ou une variable fait échouer le test
+  avec le fichier et la ligne (un test vérifie que l'analyse les détecte) ; le schéma OpenAPI des 422
+  décrit la forme réelle.
+  Vérifié aussi avec curl sur le serveur réel : 409 CNIE en double, 401 sans jeton (avec
+  `WWW-Authenticate: Bearer`), 422 (query et corps JSON), 404 route inconnue, 404 client inconnu, 405
+  avec `Allow: GET`.
+- **Commit suggéré** :
+  ```
+  fix(backend): single {code, message} error format for every API error (E2-5)
+  ```
+- **À valider par l'étudiant 2** (et information à l'étudiant 3 : ses codes `{code, message}` sont
+  repris tels quels ; à l'étudiant 4 : `api.js` peut ne plus gérer qu'une forme).

@@ -99,7 +99,8 @@ def test_invalid_demo_initial_balance_refuses_enrollment(
     http = context["http"]
     result = http.post("/enroll", data=_data("TEST-BADBAL"), files=_files())
     assert result.status_code == 500
-    assert "DEMO_INITIAL_BALANCE" in result.json()["detail"]
+    assert result.json()["detail"]["code"] == "server_misconfigured"
+    assert "DEMO_INITIAL_BALANCE" in result.json()["detail"]["message"]
     assert http.get("/clients").json() == []  # nothing half-written
     assert "invalid DEMO_INITIAL_BALANCE" in caplog.text
     assert value not in caplog.text  # the rejected value is never logged

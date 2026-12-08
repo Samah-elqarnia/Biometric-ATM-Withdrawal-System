@@ -37,7 +37,9 @@ def enroll(
     except ValueError as exc:
         # The rejected value itself is never logged.
         logger.error("Enrollment refused: invalid DEMO_INITIAL_BALANCE setting")
-        raise HTTPException(500, f"Server misconfiguration: {exc}") from exc
+        raise HTTPException(500, {
+            "code": "server_misconfigured", "message": f"Server misconfiguration: {exc}",
+        }) from exc
     if not consent:
         raise HTTPException(422, "Explicit consent is required")
     cnie = cnie.strip().upper()
