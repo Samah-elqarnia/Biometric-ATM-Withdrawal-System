@@ -6,32 +6,33 @@ Python/FastAPI + SQLAlchemy/PostgreSQL. L'API bancaire utilise **uniquement**
 ## État / garde-fous
 
 Le backend est une livraison **fonctionnelle sur données fictives et tests**,
-pas une application publique. Les dépendances dans
-`app/security_boundary.py` refusent **toutes** les opérations protégées (503)
-tant que l'étudiant 3 n'a pas intégré JWT/RBAC et l'identité du DAB (mTLS ou
-requêtes signées). Ne pas remplacer ces dépendances par des en-têtes HTTP
-déclaratifs ou par un secret dans React. Le mode de test
-`ALLOW_INSECURE_TEST_CIPHER=1` conserve des gabarits **non chiffrés** : il est
-réservé à une base jetable contenant uniquement des images synthétiques. Par
-défaut il est désactivé et l'enrôlement refuse de démarrer. L'étudiant 3 doit
-remplacer `TemplateCipher` par AES-256-GCM, ajouter un nonce par chiffrement et
-la gestion externe/versionnée de la clé avant toute donnée réelle.
+pas une application publique. Depuis `v0.3-securite`, la couche de sécurité de
+l'étudiant 3 est intégrée : JWT HS256 pour le personnel (`/auth/login`),
+signature HMAC des requêtes DAB, RBAC `agent/supervisor/admin`, gabarits
+chiffrés AES-256-GCM avec clé versionnée, TOTP pour les retraits à risque,
+transaction signée et journal d'audit chaîné HMAC. Aucune opération protégée
+ne retombe sur un mode non protégé : sans clé ou sans preuve, la réponse est
+401/403/503, jamais une autorisation.
 
-`/auth/challenge` est un squelette métier (durée, statut, liaison à la
-transaction et 3 essais). L'authentification du DAB est encore bloquée. Le
-TOTP et son QR code ne sont **pas** implémentés : une session qui l'exige ne
-peut pas débiter. Le secours exige une approbation superviseur distincte qui
-reste bloquée jusqu'à l'intégration de la sécurité. `audit_events` est un
-schéma d'événements ; son chaînage HMAC est réservé à l'étudiant 3.
+Le mode « gabarits en clair » (`ALLOW_INSECURE_TEST_CIPHER`) a été supprimé.
+Les clés (JWT, HMAC, AES, secrets DAB) viennent exclusivement de
+l'environnement — voir `.env.example` et `security/README.md`. Les tests
+utilisent des clés jetables et exercent le chiffrement réel.
+
+`/auth/challenge` vérifie l'identité du DAB avant d'émettre un défi (durée,
+statut, liaison à la transaction, 3 essais). Une session qui exige le TOTP ne
+peut pas débiter avant `/auth/totp/verify`. Le secours exige une approbation
+superviseur distincte, liée à l'opération exacte. Le rapport de sécurité est
+dans `docs/rapport/03_securite_conformite/README.md`.
 
 ## Installer et tester
 
 Depuis la racine du dépôt :
 
 ```bash
-python -m pip install -r biometrics/requirements.txt -r backend/requirements.txt
+python -m pip install -r biometrics/requirements.txt -r backend/requirements.txt -r security/requirements.txt
 python -m pip install -e .
-python -m pytest -q biometrics/tests backend/app/tests
+python -m pytest -q security/tests backend/app/tests biometrics/tests
 ```
 
 La suite API utilise SQLite en mémoire, des captures **synthétiques** et des
@@ -53,13 +54,15 @@ python -m backend.seed
 python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
-La base est migrée par `alembic/versions/0001_initial.py`. Après chaque
+La base est migrée par `alembic/versions/0001_initial.py` puis
+`0002_security.py` (second facteur de session, ordre d'audit). Après chaque
 enrôlement fictif, `backend.seed` place les comptes `DEMO-*` à 5000 DH et un
 plafond à 2000 DH ; il crée aussi un DAB fictif **sans aucun secret**.
 Répéter le seed réinitialise les soldes fictifs : ne jamais le lancer sur une
-base réelle. Sans l'intégration de l'étudiant 3, ces routes répondent 503
-même si la base est prête. Le parcours reproductible temporaire est la suite
-de tests HTTP, pas un serveur ouvert.
+base réelle. Avec `SEED_STAFF_PASSWORD` (12 caractères minimum), le seed crée
+aussi `agent1`, `supervisor1` et `admin1` avec des mots de passe hachés en
+Argon2id. Le parcours reproductible temporaire est la suite de tests HTTP
+(`backend/app/tests/test_security_flow.py`), pas un serveur ouvert.
 
 Pour l'essai de verrouillage de ligne sur PostgreSQL (DB jetable) :
 

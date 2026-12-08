@@ -42,7 +42,19 @@ def test_consent_and_invalid_images(context):
     assert http.get("/clients").json() == []
 
 
+def test_enrollment_returns_one_time_totp_uri(context):
+    result = context["http"].post("/enroll", data=_data(), files=_files())
+    assert result.status_code == 201
+    uri = result.json()["totp_uri"]
+    assert uri.startswith("otpauth://totp/")
+    assert "secret=" in uri
+    # The secret is never stored in clear text nor returned by a later read.
+    client = context["http"].get(f"/clients/{result.json()['client_id']}").json()
+    assert "totp_uri" not in client
+
+
 def test_fail_closed_without_staff_auth(context):
     app.dependency_overrides.pop(get_actor)
     result = context["http"].post("/enroll", data=_data(), files=_files())
-    assert result.status_code == 503
+    assert result.status_code == 401
+    assert result.headers.get("www-authenticate") == "Bearer"

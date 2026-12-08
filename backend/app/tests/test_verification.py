@@ -61,7 +61,7 @@ def test_three_failed_attempts_and_expiration(context, enrolled):
     assert verify(context, enrolled, expired).status_code == 409
 
 
-def test_totp_is_required_and_unavailable_until_security_integrated(context, enrolled):
+def test_totp_required_blocks_authorize_until_second_factor(context, enrolled, sign):
     issued = challenge(context, enrolled, "1000.00")
     result = verify(context, enrolled, issued)
     assert result.json()["totp_required"] is True
@@ -71,4 +71,9 @@ def test_totp_is_required_and_unavailable_until_security_integrated(context, enr
         "session_id": result.json()["verification_id"],
         "amount": "1000.00", "idempotency_key": "totp-test-key",
     }
-    assert context["http"].post("/withdrawals/authorize", json=request).status_code == 503
+    response = context["http"].post(
+        "/withdrawals/authorize", json=request,
+        headers={"X-Transaction-Signature": sign(request)},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "totp_required"

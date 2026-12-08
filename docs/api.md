@@ -1,56 +1,89 @@
-# Contrat HTTP — backend simulé (étudiant 2, avant sécurité)
+# Contrat HTTP — backend simulé (étudiant 2 + sécurité étudiant 3)
 
 Toutes les routes utilisent la **même** base PostgreSQL ; aucun frontend
-n'accède directement aux tables. L'authentification **n'est pas livrée** :
-les dépendances de rôle et d'identité DAB refusent par défaut avec HTTP 503.
-Les tests utilisent des remplacements de dépendances côté serveur, jamais
-des rôles envoyés dans une requête.
+n'accède directement aux tables. Depuis `v0.3-securite`, plus aucune route ne
+répond 503 « sécurité non intégrée » : l'authentification est réelle et
+échoue en **401/403**.
 
-| Route | Corps | Réponse | Accès prévu |
+## Identités acceptées
+
+| Source | Preuve | Routes |
+|---|---|---|
+| Personnel | `Authorization: Bearer <JWT>` (HS256, 15 min) | `/enroll`, `/clients*`, `/accounts*`, `/templates*`, `/auth/approval`, `/audit*`, `/metrics` |
+| DAB | En-têtes `X-ATM-ID`, `X-ATM-Timestamp`, `X-ATM-Nonce`, `X-ATM-Signature` | `/auth/challenge`, `/verify`, `/auth/totp/verify`, `/withdrawals/authorize` |
+| Superviseur | `X-Supervisor-Approval: <jeton lié à l'opération>` | `/withdrawals/alternative` |
+
+Signature DAB : HMAC-SHA256 du texte
+`atm_id \n timestamp \n nonce \n MÉTHODE \n chemin`, hexadécimal.
+Dérive acceptée : `ATM_CLOCK_SKEW_SECONDS` (30 s) ; un nonce n'est accepté
+qu'une fois. Aucun rôle, identifiant DAB ou approbation n'est lu depuis le
+corps de la requête.
+
+Retraits : le DAB signe aussi la transaction exacte dans
+`X-Transaction-Signature` (HMAC de l'empreinte client, compte, montant, défi,
+session, clé d'idempotence, DAB). Un montant modifié en transit est refusé en
+422 avant tout débit.
+
+## Routes
+
+| Route | Corps | Réponse | Accès |
 |---|---|---|---|
-| `POST /enroll` | multipart: `first_name,last_name,cnie,phone,email,consent,face_image,fingerprint_image` | 201 `{status,message,client_id}` | agent |
-| `POST /auth/challenge` | `{identifier,amount}` | `{challenge_id,nonce,client_id,account_id,amount,expires_at}` | DAB authentifié (étudiant 3) |
+| `POST /auth/login` | `{username,password}` | `{access_token,token_type,role,expires_in}` | public, limité par quota |
+| `POST /auth/approval` | `{client_id,account_id,amount,idempotency_key,cnie_checked}` | `{approval_token,operation_digest,expires_in}` | superviseur |
+| `POST /auth/totp/verify` | `{session_id,code}` | `{session_id,verified}` | DAB + session vérifiée |
+| `POST /enroll` | multipart: `first_name,last_name,cnie,phone,email,consent,face_image,fingerprint_image` | 201 `{status,message,client_id,totp_uri}` | agent |
+| `POST /auth/challenge` | `{identifier,amount}` | `{challenge_id,nonce,client_id,account_id,amount,expires_at}` | DAB authentifié |
 | `POST /verify` | multipart: `client_id,challenge_id,face_image,fingerprint_image` | `{verification_id,decision,totp_required}` | DAB + défi |
-| `POST /withdrawals/authorize` | `{session_id,challenge_id,client_id,account_id,amount,idempotency_key}` | `{transaction_id,status,amount}` | DAB + session vérifiée |
-| `POST /withdrawals/alternative` | `{client_id,account_id,amount,idempotency_key,cnie_checked}` | `{transaction_id,status,amount}` | agent + approbation distincte superviseur |
-| `GET /clients`, `GET /clients/{id}` | — | identité, consentement, statut, dates ; **aucun gabarit** | agent |
+| `POST /withdrawals/authorize` | `{session_id,challenge_id,client_id,account_id,amount,idempotency_key}` | `{transaction_id,status,amount}` | DAB + signature de transaction + session |
+| `POST /withdrawals/alternative` | `{client_id,account_id,amount,idempotency_key,cnie_checked}` | `{transaction_id,status,amount}` | agent + approbation superviseur liée |
+| `GET /clients`, `GET /clients/{id}` | — | identité, consentement, statut ; **aucun gabarit** | agent |
 | `POST /accounts/{id}/suspend`, `/reactivate` | — | `{status}` | superviseur |
 | `PUT /templates/{id}` | multipart: `face_image,fingerprint_image` | `{status:"updated"}` | superviseur |
 | `DELETE /templates/{id}` | — | `{status:"revoked"}` ; gabarits effacés | superviseur |
-| `GET /metrics` | — | résultats de l'évaluation hors production | admin, test uniquement |
+| `GET /audit/events?limit=&offset=` | — | événements signés, ordre d'append | admin |
+| `GET /audit/integrity` | — | `{valid,checked,broken_event_id,reason}` | admin |
+| `GET /metrics` | — | évaluation synthétique hors production | admin, `ENABLE_EVALUATION_METRICS=1` |
 
-Les routes `POST /auth/login`, `POST /auth/totp/verify` et `GET /audit/events`
-sont à intégrer par l'étudiant 3. `/identify` est facultative et non fournie.
+`totp_uri` n'est renvoyé **qu'une fois**, à l'enrôlement ; le secret est stocké
+chiffré (AES-256-GCM, enveloppe `BTM1`) et n'est jamais relu en clair par une
+route.
 
-Les montants sont décimaux (`NUMERIC(14,2)` en base), exprimés en DH, > 0 et
-au plus 2 décimales. CNIE unique, normalisée en majuscules à l'enrôlement.
-Images envoyées en fichiers (10 Mo maximum par fichier, PNG/JPEG/BMP
-conseillés). Les gabarits ne sont pas renvoyés. Les scores de vérification
-restent côté serveur ; `verification_id` est nul si refus. Le seuil TOTP est
-configurable ; le retrait qui en a besoin est **refusé 503** jusqu'à l'étudiant
-3. La réponse de secours ne devient accessible qu'après une vraie preuve de
-supervision (pas de rôle/autorisations autodéclarés).
+## Second facteur
 
-Codes : `422` champs ou image invalide (erreur biométrique :
-`detail: {code, message}`), `409` doublon, plafond, solde, défi rejoué ou
-transaction différente avec la même clé ; `403` profil suspendu, rôle sans
-permission ou liaison défi/session incorrecte ; `404` profil/compte absent ;
-`413` image > 10 Mo ; `503` sécurité indisponible. Les erreurs 401 (JWT absent
-ou invalide) sont ajoutées par l'étudiant 3. Ne jamais considérer un 503
-comme une autorisation.
+`verify` renvoie `totp_required=true` quand le montant atteint
+`TOTP_THRESHOLD_DH`. Le retrait est alors refusé en `403 {code: "totp_required"}`
+tant que `/auth/totp/verify` n'a pas validé un code pour **cette** session.
+Un code déjà utilisé est refusé en 409. Le TOTP confirme une biométrie déjà
+acceptée ; il ne compense jamais un rejet biométrique.
 
-## Exemple de séquence (tests HTTP avec identités simulées)
+## Codes
 
-1. L'agent enrôle avec consentement et deux images synthétiques ;
-   les images brutes ne sont pas stockées.
-2. Le DAB authentifié demande un défi pour le client et le montant.
-3. Le DAB envoie les deux images et l'identifiant du défi à `/verify`.
-4. Si `decision=accepted` et `totp_required=false`, il transmet **les mêmes**
-   client, compte, montant, défi et session à `/withdrawals/authorize`.
-5. Rejouer la **même clé et les mêmes paramètres** renvoie l'identifiant de
-   la transaction déjà réalisée, sans nouveau débit.
+- `401` JWT absent/invalide/expiré, en-têtes DAB absents ou signature fausse,
+  signature de transaction absente, approbation superviseur absente.
+- `403` rôle sans permission, compte/DAB inactif, liaison défi/session
+  incorrecte, TOTP requis, approbation liée à une autre opération.
+- `404` profil/compte/session absent, DAB inconnu (après signature valide).
+- `409` doublon CNIE, plafond, solde, défi rejoué, nonce rejoué, code TOTP
+  rejoué, transaction différente avec la même clé.
+- `413` image > 10 Mo. `422` champ/image invalide, gabarit altéré
+  (`TEMPLATE_INTEGRITY`), signature de transaction ne correspondant pas au corps.
+- `429` quota de connexions ou de codes dépassé. `503` clé de sécurité absente
+  ou malformée — jamais une autorisation.
 
-Le verrou PostgreSQL sur le compte protège le solde, le plafond journalier
-et l'idempotence contre deux requêtes concurrentes. La démonstration
-PostgreSQL est `backend/app/tests/test_postgres_concurrency.py` ; elle exige
-un serveur disponible, contrairement aux tests SQLite.
+## Séquence nominale
+
+1. `POST /auth/login` (agent) → JWT.
+2. `POST /enroll` (agent, JWT) → `client_id` + `totp_uri` remis au client.
+3. `POST /auth/challenge` (DAB signé) → défi lié client/compte/montant/DAB.
+4. `POST /verify` (DAB signé) → décision + `verification_id` (+ `totp_required`).
+5. Si nécessaire : `POST /auth/totp/verify` (DAB signé) avec le code.
+6. `POST /withdrawals/authorize` (DAB signé + `X-Transaction-Signature`) →
+   débit unique ; rejouer la même clé renvoie la même transaction.
+
+Procédure de secours : l'agent appelle `/withdrawals/alternative` avec un jeton
+`X-Supervisor-Approval` obtenu du superviseur pour **ces** paramètres exacts ;
+toute modification du montant invalide l'approbation (403).
+
+Le verrou PostgreSQL sur le compte protège le solde, le plafond journalier et
+l'idempotence contre deux requêtes concurrentes
+(`backend/app/tests/test_postgres_concurrency.py`).
