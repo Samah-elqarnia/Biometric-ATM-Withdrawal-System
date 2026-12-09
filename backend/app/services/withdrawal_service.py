@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.config import (
-    CHALLENGE_TTL_SECONDS, MAX_ATTEMPTS, SESSION_TTL_SECONDS, TOTP_THRESHOLD,
+    MAX_ATTEMPTS, SESSION_TTL_SECONDS, TOTP_THRESHOLD, challenge_ttl_seconds,
     client_failed_window_seconds, client_max_failed_verifications,
 )
 from backend.app.errors import normalize_detail
@@ -109,6 +109,17 @@ def _check_failure_settings() -> None:
         }) from exc
 
 
+def _challenge_ttl() -> int:
+    """Configured challenge lifetime; invalid setting -> 500 server_misconfigured (P2-009)."""
+    try:
+        return challenge_ttl_seconds()
+    except ValueError as exc:
+        logger.error("Challenge refused: invalid CHALLENGE_TTL_SECONDS setting (%s)", exc)
+        raise HTTPException(500, {
+            "code": "server_misconfigured", "message": "Server misconfiguration",
+        }) from exc
+
+
 def _counts_against_client(exc: HTTPException) -> bool:
     if exc.status_code >= 500:
         return False
@@ -183,7 +194,7 @@ def create_challenge(
     challenge = AuthChallenge(
         nonce=secrets.token_urlsafe(32), client_id=client.id, account_id=account.id,
         atm_id=atm_id, amount=amount,
-        expires_at=datetime.now(timezone.utc) + timedelta(seconds=CHALLENGE_TTL_SECONDS),
+        expires_at=datetime.now(timezone.utc) + timedelta(seconds=_challenge_ttl()),
     )
     db.add(challenge)
     db.flush()

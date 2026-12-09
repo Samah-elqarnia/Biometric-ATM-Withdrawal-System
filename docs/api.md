@@ -181,6 +181,38 @@ acceptée ; il ne compense jamais un rejet biométrique.
   `CLIENT_MAX_FAILED_VERIFICATIONS` échecs biométriques (voir « Limite d'essais »). `503` clé de sécurité absente
   ou malformée — jamais une autorisation.
 
+## Comportements à connaître (phase 2)
+
+- **Délai du défi (120 s, ré-vérifié).** Un défi (`expires_at`) vaut
+  `CHALLENGE_TTL_SECONDS` secondes (défaut **120**). Biométrie (`/verify`), TOTP
+  (`/auth/totp/verify`) et retrait (`/withdrawals/authorize`) doivent tenir dans
+  ce délai : `/withdrawals/authorize` revérifie l'expiration du défi **et** de la
+  session (180 s). La session de 180 s ne prolonge donc rien : c'est le défi qui
+  borne l'ensemble du parcours tant que `CHALLENGE_TTL_SECONDS` ≤ 180 s ; au-delà, la session de 180 s ouverte à la vérification biométrique borne la suite. Valeurs acceptées : entier entre 1 et 86400. Passé ce délai : `409` (défi ou session expirés).
+  `CHALLENGE_TTL_SECONDS` doit être un entier >= 1 (valeur lue à chaque émission
+  de défi). Valeur invalide (non entière, 0, négative) : **pas de repli
+  silencieux** ; `/auth/challenge` répond `500 {"detail":{"code":"server_misconfigured",
+  "message":"Server misconfiguration"}}` et aucun défi n'est émis ; la variable est
+  nommée dans le journal serveur uniquement.
+- **Rejeu idempotent.** Dans `/withdrawals/authorize`, la clé d'idempotence est
+  recherchée **avant** tout contrôle d'état (compte actif, défi/session
+  consommés ou expirés, TOTP). Rejouer exactement la même requête (même DAB, défi,
+  session, compte, client, montant, clé) renvoie la **première transaction**, sans
+  nouveau débit, même si le compte a été suspendu ou le défi a expiré depuis. Une
+  même clé avec une opération différente reste refusée en `409`.
+- **Client suspendu.** `/auth/challenge` répond `404 client_not_found` pour un
+  client suspendu, révoqué ou inconnu : réponses identiques, afin de ne pas
+  permettre d'énumérer les clients depuis un DAB. Le code `client_not_active` du
+  mapping d'erreurs n'est pas émis sur cette route. (Sur les routes qui
+  connaissent déjà le client et le compte, un compte inactif donne `403`.)
+- **`/docs`, `/redoc`, `/openapi.json`.** Servis par le backend par défaut. Avec
+  `ENABLE_API_DOCS=0` (variable lue au démarrage), les trois routes répondent
+  `404` ; les autres routes sont inchangées. Attention : le healthcheck du
+  service `backend` dans `docker-compose.yml` et `scripts/smoke_test.py`
+  interrogent `/openapi.json`. Désactiver la documentation exige d'adapter ce
+  healthcheck (et d'utiliser un autre contrôle que le smoke test) ; Compose ne la
+  désactive pas.
+
 ## Format des erreurs
 
 Toutes les erreurs ont **une seule forme** (`backend/app/errors.py`) :
