@@ -1,5 +1,6 @@
 """Run real-dataset face and fingerprint experiments and save reproducible results."""
 
+import argparse
 from collections import defaultdict
 from pathlib import Path
 import json
@@ -24,7 +25,10 @@ from biometrics.evaluation.roc_curve import write_roc_curve, write_roc_json
 ROOT = Path(__file__).resolve().parents[1]
 RAW = ROOT / "data" / "raw"
 EXTRACTED = ROOT / "data" / "extracted"
-RESULTS = ROOT / "biometrics" / "evaluation" / "results"
+# Sortie par défaut distincte du dossier versionné `results/` : ce script produit
+# un autre format que results/metrics.json (vérifié par test_evaluation.py) et
+# ne doit jamais l'écraser. Dossier régénérable, non versionné.
+DEFAULT_OUTPUT_DIR = ROOT / "biometrics" / "evaluation" / "results_experiments"
 RANDOM = random.Random(2026)
 
 
@@ -216,7 +220,19 @@ def fingerprint_experiment(max_pairs: int = 250) -> dict:
     return metrics
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--output-dir",
+        default=str(DEFAULT_OUTPUT_DIR),
+        help="Dossier de sortie (défaut : %(default)s)",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = build_parser().parse_args(argv)
+    output_dir = Path(args.output_dir)
     face = face_experiment()
     fingerprint = fingerprint_experiment()
 
@@ -231,15 +247,15 @@ def main() -> None:
         "face": face,
         "fingerprint": fingerprint,
     }
-    RESULTS.mkdir(parents=True, exist_ok=True)
-    (RESULTS / "metrics.json").write_text(
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "metrics.json").write_text(
         json.dumps(results, indent=2),
         encoding="utf-8",
     )
-    write_roc_curve(face["roc"], str(RESULTS / "face_roc.png"))
-    write_roc_json(face["roc"], str(RESULTS / "face_roc.json"))
-    write_roc_curve(fingerprint["roc"], str(RESULTS / "fingerprint_roc.png"))
-    write_roc_json(fingerprint["roc"], str(RESULTS / "fingerprint_roc.json"))
+    write_roc_curve(face["roc"], str(output_dir / "face_roc.png"))
+    write_roc_json(face["roc"], str(output_dir / "face_roc.json"))
+    write_roc_curve(fingerprint["roc"], str(output_dir / "fingerprint_roc.png"))
+    write_roc_json(fingerprint["roc"], str(output_dir / "fingerprint_roc.json"))
     print(json.dumps(results, indent=2))
 
 

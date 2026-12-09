@@ -71,11 +71,28 @@ Pour évaluer des images réelles *uniquement si elles sont consenties,
 appariées et gardées hors Git* :
 
 ```bash
-python biometrics/examples/demo.py
+pip install -e .                       # une fois, depuis la racine du dépôt
+python -m biometrics.examples.demo     # démo (sans installation : PYTHONPATH=$PWD)
 python scripts/download_datasets.py
 python scripts/run_experiments.py
 python biometrics/examples/real_dataset_demo.py
 ```
+
+`python biometrics/examples/demo.py` échoue avec `ModuleNotFoundError: biometrics`
+si le paquet n'est pas installé : utiliser `pip install -e .` ou la forme
+`python -m biometrics.examples.demo` lancée depuis la racine.
+
+`scripts/run_experiments.py` écrit par défaut dans
+`biometrics/evaluation/results_experiments/` (option `--output-dir`), jamais dans
+`biometrics/evaluation/results/`. Le fichier versionné
+`results/metrics.json` (format `synthetic_demonstration`, contrôlé par
+`biometrics/tests/test_evaluation.py`) n'est donc plus écrasé. Le dossier
+`results_experiments/` est régénérable et ne doit pas être considéré comme un
+résultat de référence.
+
+Dépendances d'évaluation facultatives (`matplotlib` pour les courbes ROC,
+`scipy` pour lire Olivetti) : `pip install -e ".[evaluation]"`. Elles ne sont
+pas nécessaires à l'exécution de l'API biométrique.
 
 Une ligne du CSV par comparaison positive avec colonnes
 `identity_id,split,face_enrollment,fingerprint_enrollment,face_probe,fingerprint_probe`.
