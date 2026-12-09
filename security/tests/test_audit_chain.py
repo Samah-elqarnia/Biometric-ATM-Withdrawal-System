@@ -1,7 +1,5 @@
 from datetime import datetime, timedelta, timezone
 
-import pytest
-
 from security.audit.audit_integrity import verify_chain
 from security.audit.audit_logger import sign_event
 

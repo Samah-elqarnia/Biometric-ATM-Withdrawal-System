@@ -3,7 +3,7 @@ import secrets
 
 import pytest
 
-from helpers import capture, code_of
+from helpers import code_of
 
 pytestmark = pytest.mark.scenario("D")
 
