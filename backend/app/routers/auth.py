@@ -19,6 +19,7 @@ from backend.app.security_boundary import (
 from backend.app.services.audit_service import record
 from backend.app.services.fallback_service import operation_digest_for
 from backend.app.services.template_cipher import decrypt_client_secret
+from backend.app.services.withdrawal_service import blocked_session_error, register_totp_failure
 from security.authentication.authentication import (
     issue_access_token, issue_approval_token, needs_rehash, verify_credentials,
 )
@@ -190,6 +191,8 @@ def totp_verify(
     session = db.get(AuthSession, payload.session_id)
     if session is None or session.atm_id != atm_id:
         raise HTTPException(404, "Verification session not found")
+    if session.status == "blocked":
+        raise blocked_session_error(db, session)
     if session.status != "verified" or not _session_valid(session):
         raise HTTPException(409, "Verification session expired or already used")
     secret_row = db.get(TotpSecret, session.client_id)
@@ -206,6 +209,9 @@ def totp_verify(
         raise http_error(exc) from exc
     except SecurityError as exc:
         record(db, "totp_failed", subject_id=session.client_id, detail=session.id)
+        locked = register_totp_failure(db, session)  # third failure: lock, 429 fallback_required
+        if locked is not None:
+            raise locked from exc
         db.commit()
         raise http_error(exc, authenticate=True) from exc
     secret_row.last_used_step = step
