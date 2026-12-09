@@ -159,6 +159,16 @@ le chiffrement réel est exercé, aucun mode « test-only » n'existe plus.
   liste de révocation par `jti` : `POST /auth/logout` inscrit le `jti` du jeton
   dans la table `revoked_tokens` (migration `0004`), consultée à chaque requête
   authentifiée du personnel.
+- TOTP (R-105) : 5 essais par minute et par session (429 `rate_limited`). Après 3 codes faux
+  consécutifs sur une session, la session est bloquée (statut `blocked`) : 429 `fallback_required`
+  avec `Retry-After`, le client est orienté vers l'agence pour la même durée que trois refus
+  biométriques (`CLIENT_FAILED_WINDOW_SECONDS`), et `totp_session_locked` est journalisé. Les compteurs
+  d'échecs sont les événements `totp_failed` de la session (persistants). La limite de connexion du
+  personnel reste à 5 échecs par compte.
+- Suppression d'un client (`DELETE /clients/{id}`, superviseur) : gabarits, lien pseudonyme et secret
+  TOTP supprimés, identité civile anonymisée, ligne `clients` conservée (statut `deleted`) pour les clés
+  étrangères et le journal d'audit, qui reste sans donnée personnelle. Pas d'effacement des
+  transactions ; pas de rectification de l'identité civile.
 - Connexions du personnel (E3-3) : chaque tentative **réserve** une unité sur
   le quota de l'IP (20) puis sur celui du compte (5), par fenêtre fixe
   `LOGIN_WINDOW_SECONDS`, **avant** la vérification du mot de passe (atomique :

@@ -5,6 +5,9 @@
 - `metrics.json` : résultats versionnés (`status: synthetic_demonstration`),
   contrôlés par `biometrics/tests/test_evaluation.py`. Évaluation sur textures
   synthétiques : aucune conclusion sur des humains.
+  Les anciens blocs Olivetti/SOCOFing (seuil 0,75) sont isolés sous la clé
+  `legacy_single_modality_olivetti_socofing` : obsolètes, ne pas les citer ; `GET /metrics` ne
+  les renvoie pas.
 - `roc_face.json`, `roc_fingerprint.json`, `roc_fusion.json` et les `.svg`
   associés : courbes ROC du protocole actuel.
 

@@ -94,7 +94,7 @@ Conformes (VÉRIFIÉ) :
 | E1-1 | `face/feature_extraction.py:14`, `face/detection.py:9-15` | Pas d'ArcFace ni de FaceNet : l'« embedding » est l'image sous-échantillonnée en 32×32. Le détecteur ne rejette rien en pratique (VÉRIFIÉ : 0 rejet sur 300 essais, et du **bruit aléatoire** produit un gabarit). C'est reconnu dans `README.md:4-8`. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
 | E1-2 | `errors.py` | Aucune erreur « plusieurs visages », alors que §3.4 demande de « rejeter zéro ou plusieurs visages ». VÉRIFIÉ : une image à deux formes n'est rejetée que pour flou. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
 | E1-3 | `fingerprint/feature_extraction.py:15-23`, `fingerprint/preprocessing.py:8-20` | Pas de minuties, pas de débruitage ni d'amélioration des crêtes (LU, reconnu dans `README.md:39-41`). | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 (au minimum, à déclarer « non réalisé » dans la matrice) | ⏳ reste à faire, non touché |
-| E1-4 | `evaluation/results/metrics.json:87` et `:604` | Les clés `face` et `fingerprint` sont des restes d'un ancien protocole (Olivetti/SOCOFing, seuil 0,75). VÉRIFIÉ en relançant `experiments` : `extra keys in committed: {'face','fingerprint'}`. | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
+| E1-4 | `evaluation/results/metrics.json:87` et `:604` | Les clés `face` et `fingerprint` sont des restes d'un ancien protocole (Olivetti/SOCOFing, seuil 0,75). VÉRIFIÉ en relançant `experiments` : `extra keys in committed: {'face','fingerprint'}`. | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ isolé par l'étudiant 4 (baaed79) sous `legacy_single_modality_olivetti_socofing`, non servi par `GET /metrics`, à valider par l'étudiant 1 |
 | E1-5 | `evaluation/results/rapport_resultats.md`, `face_roc.json`, `fingerprint_roc.json` | Fichiers obsolètes. Le rapport renvoie vers des PNG absents et parle d'un seuil de 0,75 et de l'absence de séparation validation/test, ce qui contredit `docs/rapport/01_pipeline_evaluation/README.md:36-46`. | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ marqué obsolète par l'étudiant 4 (113b975), à valider par l'étudiant 1 ; `metrics.json` non touché (E1-4 ouvert) |
 | E1-6 | `scripts/run_experiments.py:27, 223-237` | Le script écrase `metrics.json` dans un autre format, ce qui ferait échouer `test_evaluation.py:33-40`. Le README le recommande pourtant (`README.md:76`). (LU) | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ corrigé par l'étudiant 4 (a7887ca), à valider par l'étudiant 1 |
 | E1-7 | `images/README.md:21-28`, `images/pairs.csv` | Les visages Olivetti sont associés aux empreintes SOCOFing. §3.1 interdit ce type d'association pour l'évaluation : il faut préciser « démonstration fonctionnelle uniquement, jamais pour FAR/FRR ». | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ documenté par l'étudiant 4 (5dff530), à valider par l'étudiant 1 |
@@ -137,7 +137,7 @@ Conformes (VÉRIFIÉ) :
 | E2-12 | `routers/verification.py:30`, `docs/api.md` | `verification_id` est la valeur à renvoyer comme `session_id`, et ce n'est pas documenté. | MINEUR | FACILE | À RENVOYER à l'étudiant 2 | ✅ corrigé par l'étudiant 4 (G6, `fix(backend): 2-decimal amounts, optional CORS…`) |
 | E2-13 | `alembic/versions/0002_security.py:163` | `alembic check` renvoie `FAILED … modify_nullable audit_events.sequence`. | MINEUR | FACILE | À RENVOYER à l'étudiant 2 | ⏳ reste à faire (migration dédiée) |
 | E2-14 | `models/*.py` | Les identifiants sont en `VARCHAR(36)` et non en `UUID`, et il n'y a pas de `CHECK (balance >= 0)`. | MINEUR | DIFFICILE | À RENVOYER à l'étudiant 2 (à justifier dans le rapport) | ⏳ reste à faire |
-| E2-15 | `lifecycle_service.py:43-71` | La révocation met les gabarits à zéro sans supprimer la ligne, il n'y a pas de suppression réelle et une CNIE révoquée ne peut pas être réenrôlée (409). `PUT /templates` ne met pas à jour `model_version`. | MINEUR | FACILE (à documenter) | À RENVOYER à l'étudiant 2 | ⏳ reste à faire |
+| E2-15 | `lifecycle_service.py:43-71` | La révocation met les gabarits à zéro sans supprimer la ligne, il n'y a pas de suppression réelle et une CNIE révoquée ne peut pas être réenrôlée (409). `PUT /templates` ne met pas à jour `model_version`. | MINEUR | FACILE (à documenter) | À RENVOYER à l'étudiant 2 | ✅ suppression de client ajoutée par l'étudiant 4 (b35ecb9, `DELETE /clients/{id}`), à valider par l'étudiant 2 ; ⏳ reste : une CNIE révoquée non supprimée n'est pas réenrôlable, `model_version` non mis à jour |
 | E2-16 | `docs/contracts.md:22-24` | Le document parle encore d'un `TemplateCipher` « provisoire ». | MINEUR | FACILE | À RENVOYER à l'étudiant 2 | ✅ corrigé par l'étudiant 4 (G6, `fix(backend): 2-decimal amounts, optional CORS…`) |
 | E2-17 | — | `POST /identify` est absent (route facultative). | MINEUR | — | À mentionner dans le rapport | ⏳ reste à faire (facultatif, à mentionner) |
 
@@ -164,7 +164,7 @@ Conformes (VÉRIFIÉ) :
 | E3-6 | `jwt_handler.py:76`, `authentication.py:52-59` | Pas de `/auth/logout`, `jti` jamais vérifié, pas de `/auth/me`. Le jeton d'approbation superviseur reste réutilisable pendant 120 s. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G10, `fix(securite): add /auth/logout…`) ; usage unique du jeton d'approbation ⏳ |
 | E3-7 | `auth.py:285-288` | Sans clés configurées, `/auth/login` renvoie **500** au lieu de 503, et l'application démarre quand même. VÉRIFIÉ. L'événement d'audit est écrit avant l'émission du jeton. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G9, `fix(securite): 503 on missing keys…`) ; pas de contrôle au démarrage, volontairement |
 | E3-8 | `enrollment_service.py:70` | Le libellé de l'URI TOTP (`otpauth://…:CNIE`) contient la **CNIE**. VÉRIFIÉ. | MINEUR | FACILE | À RENVOYER aux étudiants 3 et 2 | ✅ corrigé par l'étudiant 4 (G9, `fix(securite): 503 on missing keys…`) |
-| E3-9 | `auth.py:99` | TOTP limité à 5 essais par minute et par session, sans blocage de la session ; le code 429 n'est pas journalisé. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ journalisation du 429 corrigée par l'étudiant 4 (d4ee80d), à valider par l'étudiant 3 ; limite 5/min et absence de blocage de session : laissé ouvert (décision de l'étudiant 3) |
+| E3-9 | `auth.py:99` | TOTP limité à 5 essais par minute et par session, sans blocage de la session ; le code 429 n'est pas journalisé. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ journalisation du 429 corrigée (d4ee80d) et blocage de la session après 3 échecs TOTP ajouté (6badb33), à valider par l'étudiant 3 ; limite 5/min inchangée |
 | E3-10 | `security/config.py:96-98`, `.env.example:15` | `SECURITY_HMAC_KEY` est exigée mais jamais utilisée. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G12, `fix(securite): document ATM canonical strings…`) |
 | E3-11 | `security/README.md:17`, rapport lignes 32 et 53 | La documentation présente la chaîne signée avec `\|` alors que le code utilise `\n`. Le montant doit être écrit avec 2 décimales dans `X-Transaction-Signature` : VÉRIFIÉ, `"300"` donne `422 integrity_failure`, alors que `"300.00"` donne 200. Ce n'est pas documenté. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G12, `fix(securite): document ATM canonical strings…`) |
 | E3-12 | `scripts/generate_test_certs.sh` | Pas de fichier `.p12` à importer dans un navigateur, et le CN `atm-demo-01` ne correspond à aucun `atm_devices.id`. VÉRIFIÉ sur une copie jetable. | MINEUR | FACILE | JE PEUX CORRIGER MOI-MÊME dans `deploy/` (export `.p12`, sans modifier le script de l'étudiant 3) | ⏳ non livré : aucun `.p12` n'est généré, puisqu'aucun mTLS n'est implémenté (sans objet en l'état) |
@@ -195,10 +195,10 @@ Compteurs recalculés à partir des statuts actuels des sections 1 à 4 et de «
 
 | Étudiant | Tests actuels | Constats | Traités | Partiels | Ouverts | Découvertes phase 2 |
 |---|---|---|---|---|---|---|
-| 1 : biométrie | 27 réussis | 13 (E1-1 à E1-13) | 6 (E1-5, E1-6, E1-7, E1-10, E1-11, E1-13 ; E1-13 sans la normalisation) | 0 | 7 (E1-1, E1-2, E1-3, E1-4, E1-8, E1-9, E1-12) | P2-005 ouvert (contenu de `metrics.json`) |
-| 2 : backend | 143 réussis, 2 ignorés (PostgreSQL) | 17 (E2-1 à E2-17) | 12 (E2-1 à E2-9, E2-11, E2-12, E2-16) | 0 | 5 (E2-10, E2-13, E2-14, E2-15, E2-17) | ouverts : P2-001, 002, 003 ; partiel : P2-007 ; traités : P2-008, 009, 011 |
-| 3 : sécurité | 69 réussis | 14 (E3-1 à E3-14) | 9 (E3-2, 3, 4, 6, 7, 8, 10, 11, 13 ; E3-6 et E3-13 en partie) | 2 (E3-1 : signer livré, mTLS non ; E3-9 : 429 journalisé, limite inchangée) | 2 (E3-5 ; E3-12 sans objet sans mTLS) ; E3-14 sans action | ouverts : P2-004, 006 ; traité : P2-013 |
-| 4 : intégration | signer 9, portail 159, DAB 223 | 2 (E4-1, E4-2) | 1 (E4-1) | 1 (E4-2 : rapport et présentation à faire) | 0 | ouverts : P2-012, P2-014 ; clos : P2-010 |
+| 1 : biométrie | 36 réussis | 13 (E1-1 à E1-13) | 7 (E1-4, E1-5, E1-6, E1-7, E1-10, E1-11, E1-13 ; E1-13 sans la normalisation) | 0 | 6 (E1-1, E1-2, E1-3, E1-8, E1-9, E1-12) | P2-005 traité (isolation des clés obsolètes, baaed79) |
+| 2 : backend | 162 réussis, 2 ignorés (PostgreSQL) | 17 (E2-1 à E2-17) | 12 (E2-1 à E2-9, E2-11, E2-12, E2-16) | 1 (E2-15 : suppression de client ajoutée, CNIE révoquée et `model_version` restent) | 4 (E2-10, E2-13, E2-14, E2-17) | ouverts : P2-001, 002, 003 ; partiel : P2-007 ; traités : P2-008, 009, 011 |
+| 3 : sécurité | 69 réussis | 14 (E3-1 à E3-14) | 10 (E3-2, 3, 4, 6, 7, 8, 9, 10, 11, 13 ; E3-6 et E3-13 en partie) | 1 (E3-1 : signer livré, mTLS non) | 2 (E3-5 ; E3-12 sans objet sans mTLS) ; E3-14 sans action | ouverts : P2-004, 006 ; traité : P2-013 |
+| 4 : intégration | signer 9, portail 163, DAB 224 | 2 (E4-1, E4-2) | 1 (E4-1) | 1 (E4-2 : rapport et présentation à faire) | 0 | ouverts : P2-012, P2-014 ; clos : P2-010 |
 
 ---
 
@@ -212,11 +212,13 @@ Docker Compose, tests d'intégration, `docs/demo.md`). Les trois blocages de l'a
   certificats de test) et E3-5 (corps non couvert par les en-têtes `X-ATM-*`) reste ouvert ; le
   corps d'un retrait est protégé par `X-Transaction-Signature`.
 
-**Tests unitaires** (relancés en fin de phase 2) : pytest des étudiants 1 à 3 : 239 réussis,
-2 ignorés (tests PostgreSQL sans base) ; signer : 9 ; portail : 159 ; DAB : 223.
-**Pile Compose** (dernière exécution, lot 7) : script de fumée 74 réussis ; suite d'intégration
-67 réussis, 11 non exécutés (parcours navigateur, concurrence, suppression de client, accès
-direct à une route frontend). Aucun parcours dans un navigateur réel n'a été exécuté.
+**Tests unitaires** (relancés après les derniers correctifs de code) : pytest des étudiants 1 à 3 :
+267 réussis, 2 ignorés (tests PostgreSQL sans base) ; signer : 9 ; portail : 163 ; DAB : 224.
+**Pile Compose** (clone propre, dernière exécution) : script de fumée 74 réussis ; suite d'intégration
+68 réussis, 10 non exécutés (parcours navigateur, concurrence, accès direct à une route frontend) ;
+`deploy/nginx/test_routing.sh` : 261 réussis (un premier passage a donné un échec sur un contrôle
+sensible au temps, « Retry-After: 2 » après une rafale ; deux relances : 261 réussis, 0 échec).
+Aucun parcours dans un navigateur réel n'a été exécuté.
 
 **Défauts ouverts** : voir le tableau de la section 6. Aucun ne bloque la démonstration.
 Aucune conformité à la loi 09-08 ni autorisation de la CNDP n'est revendiquée.
@@ -246,8 +248,22 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
   - E3-5 (signature du corps), non corrigé malgré le signer livré en phase 2 ;
   - B3/E3-1 : signer livré en phase 2, mais mTLS non livré ; E3-12 (`.p12`) non livré ;
   - l'usage unique du jeton d'approbation ;
-  - E2-10, E2-13, E2-14, E2-15, E2-17 ;
-  - `biometrics/` : E1-1 à E1-4, E1-8, E1-9, E1-12.
+  - E2-10, E2-13, E2-14, E2-17, et E2-15 en partie (voir la section « Écarts de conformité traités ») ;
+  - `biometrics/` : E1-1 à E1-3, E1-8, E1-9, E1-12.
+
+## Écarts de conformité traités après l'audit
+
+Exigences des deux documents de référence (sujet et répartition) corrigées dans le code, puis
+relancées. Le statut indique ce qui reste vrai après correction.
+
+| Exigence | Correctif | Commit | Statut |
+|---|---|---|---|
+| S-042, R-078, R-085 (suppression d'un client) | `DELETE /clients/{id}` (superviseur) : gabarits, lien pseudonyme et secret TOTP supprimés ; identité civile anonymisée ; ligne conservée (statut `deleted`) pour l'intégrité du journal ; atomique, idempotent ; événement `client_deleted` sans donnée personnelle ; bouton avec confirmation dans le portail ; test d'intégration activé | b35ecb9, 1ba9daa, eb35cd1 | Conforme côté code ; la rectification de l'identité civile n'existe toujours pas ; aucune migration |
+| R-105 (limitation) | 3 échecs TOTP sur une session : session bloquée, 429 `fallback_required` avec `Retry-After`, client orienté vers l'agence (même fenêtre que 3 refus biométriques), événement `totp_session_locked` ; limite 5 par minute inchangée | 6badb33, 906743a | Partiel : la limite de connexion du personnel reste à 5 échecs |
+| R-040 (qualité empreinte) | Tests du refus `FingerprintUnreadableError` (dégradé lisse sans crêtes) | e681407 | Partiel : un bruit aléatoire est toujours accepté (limite connue, seuil non modifié) |
+| R-059 (tests visage et fusion) | Visage différent sous le seuil ; seuils exacts de `make_decision` | 8fce1da | Partiel : pas de test « zéro ou plusieurs visages », la détection n'existe pas (R-057 ouvert) |
+| R-049 (pas d'appariement artificiel) | Avertissement en tête et à l'exécution de `real_dataset_demo.py`, note dans `biometrics/README.md` | 4d28c32 | Conforme : script conservé, signalé comme hors évaluation |
+| S-064 (métriques) | Clés Olivetti/SOCOFing isolées sous `legacy_single_modality_olivetti_socofing`, non servies par `GET /metrics` | baaed79 | Partiel : les taux restent nuls sur données synthétiques (S-014) |
 
 ## Découvertes phase 2
 
@@ -295,7 +311,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : des blocs `face` et `fingerprint` hérités (FAR 0.36 et 0.996) à côté de `test_results` synthétique à 0.
 - Impact : `/metrics` est ambigu pour un afficheur. Le portail n'affiche que `test_results` avec la mention « évaluation synthétique ». Lien avec E1-4 et E1-5.
 - Sévérité : faible. Bloquant : non. Décision : renvoyer à l'étudiant 1. Statut : ouvert.
-- Mise à jour phase 2 : `run_experiments.py` n'écrase plus `metrics.json` (a7887ca) et les fichiers hérités sont marqués obsolètes (113b975) ; le contenu de `metrics.json` reste laissé ouvert : décision de l'étudiant 1.
+- Mise à jour phase 2 : `run_experiments.py` n'écrase plus `metrics.json` (a7887ca), les fichiers hérités sont marqués obsolètes (113b975) et les blocs `face` et `fingerprint` hérités sont isolés sous `legacy_single_modality_olivetti_socofing`, non servis par `GET /metrics` (baaed79), à valider par l'étudiant 1. Statut actuel : traité.
 
 ### P2-006 : un TOTP faux et un échec d'authentification du DAB ont le même code
 - Lot : 2b. Étudiant responsable : 3.

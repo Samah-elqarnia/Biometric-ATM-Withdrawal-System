@@ -165,6 +165,11 @@ tant que `/auth/totp/verify` n'a pas validé un code pour **cette** session.
 Un code déjà utilisé est refusé en 409. Le TOTP confirme une biométrie déjà
 acceptée ; il ne compense jamais un rejet biométrique.
 
+**Blocage** : 5 essais par minute et par session (429 `rate_limited`, `Retry-After`). Au 3ᵉ code
+faux consécutif d'une session, la session est bloquée : `429 {code: "fallback_required"}` avec
+`Retry-After` (même fenêtre que trois refus biométriques ; le client est orienté vers l'agence) et
+événement d'audit `totp_session_locked`. Une session bloquée refuse aussi le bon code.
+
 ## Codes
 
 - `401` JWT absent/invalide/expiré/révoqué, compte du personnel inactif, en-têtes DAB
