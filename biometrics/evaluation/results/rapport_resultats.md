@@ -1,3 +1,11 @@
+> **OBSOLÈTE : ne pas citer ce rapport.** Il décrit un ancien protocole
+> (Olivetti/SOCOFing, seuil 0,75, sans séparation validation/test) et renvoie
+> vers des PNG absents (`face_roc.png`, `fingerprint_roc.png`). Il contredit le
+> protocole actuel. Références valides : `metrics.json` (même dossier),
+> `roc_*.json` / `roc_*.svg` et `docs/rapport/01_pipeline_evaluation/README.md`.
+> Voir aussi `README.md` de ce dossier. Contenu conservé ci-dessous à titre
+> d'historique.
+
 # Rapport des résultats expérimentaux
 
 **Projet :** authentification biométrique multimodale (prototype académique)  
