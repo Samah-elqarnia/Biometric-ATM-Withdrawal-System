@@ -1,0 +1,14 @@
+# Filtre du contexte de build (BuildKit : <Dockerfile>.dockerignore a la priorite sur un
+# .dockerignore a la racine). On n'envoie que ce que le Dockerfile copie.
+*
+!frontend/agency-portal
+!frontend/atm-interface
+!deploy/nginx
+**/node_modules
+**/dist
+**/certs
+**/*.key
+**/*.crt
+**/*.pem
+**/.env
+**/.env.*
