@@ -155,8 +155,10 @@ le chiffrement réel est exercé, aucun mode « test-only » n'existe plus.
 - Les nonces DAB et les compteurs de limitation vivent **en mémoire du
   processus**. Avec plusieurs réplicas, les remplacer par Redis ou une table
   PostgreSQL partagée ; sinon un rejeu peut passer d'un réplica à l'autre.
-- La révocation des JWT repose sur le statut du compte (`users.status`) ;
-  une liste de révocation par `jti` n'est pas implémentée.
+- La révocation des JWT combine le statut du compte (`users.status`) et une
+  liste de révocation par `jti` : `POST /auth/logout` inscrit le `jti` du jeton
+  dans la table `revoked_tokens` (migration `0004`), consultée à chaque requête
+  authentifiée du personnel.
 - Connexions du personnel (E3-3) : chaque tentative **réserve** une unité sur
   le quota de l'IP (20) puis sur celui du compte (5), par fenêtre fixe
   `LOGIN_WINDOW_SECONDS`, **avant** la vérification du mot de passe (atomique :
@@ -169,8 +171,12 @@ le chiffrement réel est exercé, aucun mode « test-only » n'existe plus.
   soit l'IP réelle du poste ; sinon toute l'agence partage l'IP du proxy pour le
   limiteur par IP. Ne jamais mettre `--forwarded-allow-ips='*'` : `X-Forwarded-For`
   est falsifiable par le client. Le code ne lit pas cet en-tête lui-même.
-- TLS/mTLS est terminé par le proxy ; `scripts/generate_test_certs.sh` fournit
-  seulement des certificats de démonstration locaux.
+- TLS est terminé par nginx (`deploy/nginx/`) ; le mTLS n'est pas implémenté.
+  Le DAB s'authentifie par signature HMAC (`X-ATM-*`), calculée par le signer
+  (`deploy/atm-signer/`) qui détient le secret. Les liens internes nginx, signer
+  et backend sont en HTTP. `scripts/generate_test_certs.sh` produit des
+  certificats de démonstration locaux ; le certificat client qu'il génère n'est
+  utilisé nulle part.
 - Les seuils biometrics restent des valeurs de démonstration : la sécurité
   applicative ne compense pas un détecteur non réel (voir
   `docs/security_handoff.md`).
