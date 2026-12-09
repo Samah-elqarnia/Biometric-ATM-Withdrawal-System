@@ -6,7 +6,7 @@ import pytest
 from PIL import Image, ImageEnhance, ImageFilter
 
 from biometrics.api import extract_face_template
-from biometrics.config import MAX_IMAGE_BYTES
+from biometrics.config import FACE_THRESHOLD, MAX_IMAGE_BYTES
 from biometrics.errors import InvalidImageError, InvalidTemplateError, LowImageQualityError
 from biometrics.face.feature_extraction import deserialize_face_template
 from biometrics.face.matching import match_embeddings
@@ -36,6 +36,14 @@ def test_same_face_image_has_high_score():
         deserialize_face_template(second),
     )
     assert score > 0.99
+
+
+def test_different_face_images_score_below_the_threshold():
+    """Synthetic textures (no real faces): another identity must not reach Tv."""
+    reference = deserialize_face_template(extract_face_template(make_image(7)))
+    for seed in (1, 2, 3, 8, 100):
+        other = deserialize_face_template(extract_face_template(make_image(seed)))
+        assert match_embeddings(reference, other) < FACE_THRESHOLD, seed
 
 
 def test_invalid_face_image_is_rejected():
