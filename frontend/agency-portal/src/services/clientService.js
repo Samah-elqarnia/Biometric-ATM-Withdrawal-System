@@ -22,3 +22,5 @@ export function updateTemplate(templateId, faceImage, fingerprintImage) {
 }
 
 export const revokeTemplate = (templateId) => del(`/templates/${enc(templateId)}`);
+
+export const deleteClient = (clientId) => del(`/clients/${enc(clientId)}`);

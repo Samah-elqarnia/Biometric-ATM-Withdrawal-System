@@ -17,6 +17,7 @@ export const STATUS_LABELS = {
   active: 'Actif',
   suspended: 'Suspendu',
   revoked: 'Révoqué',
+  deleted: 'Supprimé',
 };
 
 export const statusLabel = (status) => STATUS_LABELS[status] || String(status || '-');
