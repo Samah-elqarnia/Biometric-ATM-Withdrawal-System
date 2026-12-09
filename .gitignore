@@ -40,3 +40,14 @@ coverage/
 *.tmp
 *.swp
 secrets/
+# fichiers de travail locaux, jamais versionnés
+AGENTS.md
+CLAUDE.md
+.claude/
+docs/phase2_*
+# livrables de remise (exceptions à *.pdf et *.png)
+!docs/rapport/rapport_final.pdf
+!docs/presentation/
+!docs/presentation/**
+!docs/captures/
+!docs/captures/**
