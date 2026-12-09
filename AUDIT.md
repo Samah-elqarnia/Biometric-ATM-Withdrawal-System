@@ -95,15 +95,15 @@ Conformes (VÉRIFIÉ) :
 | E1-2 | `errors.py` | Aucune erreur « plusieurs visages », alors que §3.4 demande de « rejeter zéro ou plusieurs visages ». VÉRIFIÉ : une image à deux formes n'est rejetée que pour flou. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
 | E1-3 | `fingerprint/feature_extraction.py:15-23`, `fingerprint/preprocessing.py:8-20` | Pas de minuties, pas de débruitage ni d'amélioration des crêtes (LU, reconnu dans `README.md:39-41`). | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 (au minimum, à déclarer « non réalisé » dans la matrice) | ⏳ reste à faire, non touché |
 | E1-4 | `evaluation/results/metrics.json:87` et `:604` | Les clés `face` et `fingerprint` sont des restes d'un ancien protocole (Olivetti/SOCOFing, seuil 0,75). VÉRIFIÉ en relançant `experiments` : `extra keys in committed: {'face','fingerprint'}`. | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
-| E1-5 | `evaluation/results/rapport_resultats.md`, `face_roc.json`, `fingerprint_roc.json` | Fichiers obsolètes. Le rapport renvoie vers des PNG absents et parle d'un seuil de 0,75 et de l'absence de séparation validation/test, ce qui contredit `docs/rapport/01_pipeline_evaluation/README.md:36-46`. | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
-| E1-6 | `scripts/run_experiments.py:27, 223-237` | Le script écrase `metrics.json` dans un autre format, ce qui ferait échouer `test_evaluation.py:33-40`. Le README le recommande pourtant (`README.md:76`). (LU) | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
-| E1-7 | `images/README.md:21-28`, `images/pairs.csv` | Les visages Olivetti sont associés aux empreintes SOCOFing. §3.1 interdit ce type d'association pour l'évaluation : il faut préciser « démonstration fonctionnelle uniquement, jamais pour FAR/FRR ». | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
+| E1-5 | `evaluation/results/rapport_resultats.md`, `face_roc.json`, `fingerprint_roc.json` | Fichiers obsolètes. Le rapport renvoie vers des PNG absents et parle d'un seuil de 0,75 et de l'absence de séparation validation/test, ce qui contredit `docs/rapport/01_pipeline_evaluation/README.md:36-46`. | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ marqué obsolète par l'étudiant 4 (113b975), à valider par l'étudiant 1 ; `metrics.json` non touché (E1-4 ouvert) |
+| E1-6 | `scripts/run_experiments.py:27, 223-237` | Le script écrase `metrics.json` dans un autre format, ce qui ferait échouer `test_evaluation.py:33-40`. Le README le recommande pourtant (`README.md:76`). (LU) | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ corrigé par l'étudiant 4 (a7887ca), à valider par l'étudiant 1 |
+| E1-7 | `images/README.md:21-28`, `images/pairs.csv` | Les visages Olivetti sont associés aux empreintes SOCOFing. §3.1 interdit ce type d'association pour l'évaluation : il faut préciser « démonstration fonctionnelle uniquement, jamais pour FAR/FRR ». | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ documenté par l'étudiant 4 (5dff530), à valider par l'étudiant 1 |
 | E1-8 | `evaluation/experiments.py:79-95` | Évaluation uniquement sur textures synthétiques, d'où FAR = FRR = EER = 0. C'est déclaré (`status: synthetic_demonstration`), mais il faut en parler au rapport. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 (texte du rapport) | ⏳ reste à faire, non touché |
 | E1-9 | `config.py:1-13` | Pas de chemin de modèle (`FACE_MODEL_PATH`…), alors que §3.4 en demande. | MINEUR | FACILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
-| E1-10 | `README.md:74`, rapport `:81-82` | `python biometrics/examples/demo.py` échoue avec `ModuleNotFoundError: biometrics` si on n'a pas fait `pip install -e .` (VÉRIFIÉ). | MINEUR | FACILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
-| E1-11 | `examples/demo.py:26-36` | La démo vérifie avec les mêmes images que l'enrôlement (scores de 1,0) et ne montre aucun imposteur. | MINEUR | FACILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
+| E1-10 | `README.md:74`, rapport `:81-82` | `python biometrics/examples/demo.py` échoue avec `ModuleNotFoundError: biometrics` si on n'a pas fait `pip install -e .` (VÉRIFIÉ). | MINEUR | FACILE | À RENVOYER à l'étudiant 1 | ✅ documenté par l'étudiant 4 (a7887ca, `biometrics/README.md`), à valider par l'étudiant 1 |
+| E1-11 | `examples/demo.py:26-36` | La démo vérifie avec les mêmes images que l'enrôlement (scores de 1,0) et ne montre aucun imposteur. | MINEUR | FACILE | À RENVOYER à l'étudiant 1 | ✅ corrigé par l'étudiant 4 (bdc3fc3), à valider par l'étudiant 1 |
 | E1-12 | `image_io.py:23-24` | Une image de plus de 4096 px renvoie `LOW_IMAGE_QUALITY` au lieu de `INVALID_IMAGE`. | MINEUR | FACILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
-| E1-13 | `fusion/score_normalization.py`, `pyproject.toml` | La normalisation n'est pas utilisée par l'API (elle est faite dans `matching.py:11`). `matplotlib` et `scipy` ne sont pas déclarés dans `pyproject`. | MINEUR | FACILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
+| E1-13 | `fusion/score_normalization.py`, `pyproject.toml` | La normalisation n'est pas utilisée par l'API (elle est faite dans `matching.py:11`). `matplotlib` et `scipy` ne sont pas déclarés dans `pyproject`. | MINEUR | FACILE | À RENVOYER à l'étudiant 1 | ✅ extras optionnels déclarés par l'étudiant 4 (dcfe3dc), à valider par l'étudiant 1 ; normalisation non utilisée par l'API : laissé ouvert |
 
 **Effet sur la démonstration** : le module accepte n'importe quelle texture comme visage, et il n'a pas été testé sur de vraies photos. Pour une démonstration reproductible, j'utiliserai les **captures synthétiques** générées comme dans `backend/app/tests/conftest.py`, avec une identité correcte et une identité « fausse ».
 
@@ -131,7 +131,7 @@ Conformes (VÉRIFIÉ) :
 | E2-6 | `account_service.py:75-107`, `withdrawal_service.py:151-204` | Les retraits refusés (solde, plafond, liaison, TOTP requis) ne sont **pas journalisés**, alors que §1.3 étape 8 et §5.2 l'exigent. VÉRIFIÉ : aucun `withdrawal_refused` dans `audit_events`. | IMPORTANT | FACILE | À RENVOYER aux étudiants 2 et 3 | ✅ corrigé par l'étudiant 4 (G4, `fix(backend): audit refused withdrawals…`) ; les refus levés hors des services restent ⏳ |
 | E2-7 | `enrollment_service.py:61-64` | L'événement `enrollment_created` écrit à la fois `subject_id` (pseudonyme) et `detail=client.id`. Le journal **relie donc le pseudonyme à l'identité**, ce qui annule l'intérêt de `subject_links`. VÉRIFIÉ dans `audit_events`. | IMPORTANT | FACILE | À RENVOYER à l'étudiant 2 | ✅ corrigé par l'étudiant 4 (G4, `fix(backend): audit refused withdrawals…`) ; anciens événements non réécrits |
 | E2-8 | `routers/clients.py:125-129` | Pas de pagination ni de route pour l'historique des transactions d'un client, alors que §6.1 demande un « historique autorisé ». | IMPORTANT | FACILE | À RENVOYER à l'étudiant 2 (à regrouper avec B2) | ✅ corrigé par l'étudiant 4 (G1, `60a952b` (déjà commité)) |
-| E2-9 | `config.py:22-23`, `withdrawal_service.py:359` | Le délai de 120 s du défi est revérifié au moment de l'autorisation. Biométrie, TOTP et retrait doivent donc tenir en 120 s ; la session de 180 s n'apporte rien. | MINEUR | FACILE | À RENVOYER à l'étudiant 2 (à documenter au minimum) | ⏳ reste à faire |
+| E2-9 | `config.py:22-23`, `withdrawal_service.py:359` | Le délai de 120 s du défi est revérifié au moment de l'autorisation. Biométrie, TOTP et retrait doivent donc tenir en 120 s ; la session de 180 s n'apporte rien. | MINEUR | FACILE | À RENVOYER à l'étudiant 2 (à documenter au minimum) | ✅ documenté par l'étudiant 4 (189190c, `docs/api.md`), à valider par l'étudiant 2 ; délai configurable (P2-009) |
 | E2-10 | `withdrawal_service.py:56` | Le solde et le plafond ne sont contrôlés qu'à la fin. VÉRIFIÉ : 1600 DH → défi accepté, biométrie acceptée, TOTP accepté, puis `409 Daily limit exceeded`. | MINEUR | FACILE | À RENVOYER à l'étudiant 2 | ⏳ reste à faire |
 | E2-11 | sérialisation des réponses | Le montant est renvoyé tantôt `"500"`, tantôt `"500.00"`. | MINEUR | FACILE | À RENVOYER à l'étudiant 2 | ✅ corrigé par l'étudiant 4 (G6, `fix(backend): 2-decimal amounts, optional CORS…`) |
 | E2-12 | `routers/verification.py:30`, `docs/api.md` | `verification_id` est la valeur à renvoyer comme `session_id`, et ce n'est pas documenté. | MINEUR | FACILE | À RENVOYER à l'étudiant 2 | ✅ corrigé par l'étudiant 4 (G6, `fix(backend): 2-decimal amounts, optional CORS…`) |
@@ -164,7 +164,7 @@ Conformes (VÉRIFIÉ) :
 | E3-6 | `jwt_handler.py:76`, `authentication.py:52-59` | Pas de `/auth/logout`, `jti` jamais vérifié, pas de `/auth/me`. Le jeton d'approbation superviseur reste réutilisable pendant 120 s. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G10, `fix(securite): add /auth/logout…`) ; usage unique du jeton d'approbation ⏳ |
 | E3-7 | `auth.py:285-288` | Sans clés configurées, `/auth/login` renvoie **500** au lieu de 503, et l'application démarre quand même. VÉRIFIÉ. L'événement d'audit est écrit avant l'émission du jeton. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G9, `fix(securite): 503 on missing keys…`) ; pas de contrôle au démarrage, volontairement |
 | E3-8 | `enrollment_service.py:70` | Le libellé de l'URI TOTP (`otpauth://…:CNIE`) contient la **CNIE**. VÉRIFIÉ. | MINEUR | FACILE | À RENVOYER aux étudiants 3 et 2 | ✅ corrigé par l'étudiant 4 (G9, `fix(securite): 503 on missing keys…`) |
-| E3-9 | `auth.py:99` | TOTP limité à 5 essais par minute et par session, sans blocage de la session ; le code 429 n'est pas journalisé. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ⏳ reste à faire |
+| E3-9 | `auth.py:99` | TOTP limité à 5 essais par minute et par session, sans blocage de la session ; le code 429 n'est pas journalisé. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ journalisation du 429 corrigée par l'étudiant 4 (d4ee80d), à valider par l'étudiant 3 ; limite 5/min et absence de blocage de session : laissé ouvert (décision de l'étudiant 3) |
 | E3-10 | `security/config.py:96-98`, `.env.example:15` | `SECURITY_HMAC_KEY` est exigée mais jamais utilisée. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G12, `fix(securite): document ATM canonical strings…`) |
 | E3-11 | `security/README.md:17`, rapport lignes 32 et 53 | La documentation présente la chaîne signée avec `\|` alors que le code utilise `\n`. Le montant doit être écrit avec 2 décimales dans `X-Transaction-Signature` : VÉRIFIÉ, `"300"` donne `422 integrity_failure`, alors que `"300.00"` donne 200. Ce n'est pas documenté. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G12, `fix(securite): document ATM canonical strings…`) |
 | E3-12 | `scripts/generate_test_certs.sh` | Pas de fichier `.p12` à importer dans un navigateur, et le CN `atm-demo-01` ne correspond à aucun `atm_devices.id`. VÉRIFIÉ sur une copie dans le scratchpad. | MINEUR | FACILE | JE PEUX CORRIGER MOI-MÊME dans `deploy/` (export `.p12`, sans modifier le script de l'étudiant 3) | ⏳ non livré : aucun `.p12` n'est généré, puisqu'aucun mTLS n'est implémenté (sans objet en l'état) |
@@ -256,6 +256,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Sévérité : faible. Bloquant : non.
 - Correction proposée : masquer la CNIE côté API ou ajouter une route de détail réservée.
 - Décision : renvoyer à l'étudiant 2. Statut : ouvert.
+- Mise à jour phase 2 : laissé ouvert : contrat (schéma de réponse), décision de l'étudiant 2.
 
 ### P2-002 : dates renvoyées sans fuseau horaire
 - Lot : 2a. Étudiant responsable : 2.
@@ -264,6 +265,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : `created_at` du type `2026-12-09T02:22:05.610185` (SQLite). Non vérifié sur PostgreSQL.
 - Impact : un client en heure locale peut mal lire la date. Le portail les lit comme UTC.
 - Sévérité : faible. Bloquant : non. Décision : renvoyer à l'étudiant 2. Statut : ouvert.
+- Mise à jour phase 2 : laissé ouvert : contrat (format de date), décision de l'étudiant 2.
 
 ### P2-003 : le retrait alternatif n'a pas de champ « motif »
 - Lot : 2a. Étudiant responsable : 2.
@@ -272,6 +274,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : aucun champ de motif, il n'est ni transmis ni journalisé.
 - Impact : le portail demande le motif mais ne peut pas l'envoyer, et l'écran le dit.
 - Sévérité : faible. Bloquant : non. Décision : renvoyer à l'étudiant 2 (ajout d'un champ facultatif et journalisation). Statut : ouvert.
+- Mise à jour phase 2 : laissé ouvert : contrat (nouveau champ), décision de l'étudiant 2.
 
 ### P2-004 : même code `authorization_failed` pour deux cas de 403 du secours
 - Lot : 2a. Étudiant responsable : 3.
@@ -279,6 +282,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : refus de permission de l'agent et approbation liée à une autre opération renvoient le même code.
 - Impact : le portail décide sur l'étape d'exécution, pas sur un code distinct. Un refus de permission est alors lu comme une approbation non correspondante.
 - Sévérité : informative. Bloquant : non. Décision : renvoyer à l'étudiant 3 (deux codes distincts). Statut : ouvert.
+- Mise à jour phase 2 : laissé ouvert : contrat (codes d'erreur), décision de l'étudiant 3.
 
 ### P2-005 : `metrics.json` mélange résultats réels et synthétiques
 - Lot : 2a. Étudiant responsable : 1.
@@ -286,6 +290,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : des blocs `face` et `fingerprint` hérités (FAR 0.36 et 0.996) à côté de `test_results` synthétique à 0.
 - Impact : `/metrics` est ambigu pour un afficheur. Le portail n'affiche que `test_results` avec la mention « évaluation synthétique ». Lien avec E1-4 et E1-5.
 - Sévérité : faible. Bloquant : non. Décision : renvoyer à l'étudiant 1. Statut : ouvert.
+- Mise à jour phase 2 : `run_experiments.py` n'écrase plus `metrics.json` (a7887ca) et les fichiers hérités sont marqués obsolètes (113b975) ; le contenu de `metrics.json` reste laissé ouvert : décision de l'étudiant 1.
 
 ### P2-006 : un TOTP faux et un échec d'authentification du DAB ont le même code
 - Lot : 2b. Étudiant responsable : 3.
@@ -294,6 +299,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : `POST /auth/totp/verify` avec un faux code renvoie 401 `authentication_failed` ; une signature DAB invalide renvoie aussi 401 `authentication_failed`.
 - Impact : le DAB décide d'après la route (texte « Code incorrect ou expiré » sur la saisie du code). Pas d'impact sécurité.
 - Sévérité : faible. Bloquant : non. Correction proposée : un code `totp_invalid`. Décision : renvoyer à l'étudiant 3. Statut : ouvert (même famille que P2-004).
+- Mise à jour phase 2 : laissé ouvert : contrat (code d'erreur), décision de l'étudiant 3.
 
 ### P2-007 : un client suspendu reçoit `client_not_found` sur `/auth/challenge`
 - Lot : 2b. Étudiant responsable : 2.
@@ -301,6 +307,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : suspendu et inconnu donnent la même réponse (probablement voulu : pas d'énumération).
 - Impact : le DAB ne peut pas distinguer les deux cas et affiche un texte unique, ce qui est le comportement souhaité.
 - Sévérité : informative. Bloquant : non. Décision : renvoyer à l'étudiant 2 (confirmer l'intention, retirer le code mort ou le documenter). Statut : ouvert.
+- Mise à jour phase 2 : comportement documenté dans `docs/api.md` (189190c), à valider par l'étudiant 2 ; code mort `client_not_active` laissé ouvert (décision de l'étudiant 2).
 
 ### P2-008 : un rejeu idempotent renvoie la première transaction avant tout contrôle d'état
 - Lot : 2b. Étudiant responsable : 2.
@@ -308,11 +315,13 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : après suspension du compte, rejouer la même clé renvoie la transaction exécutée.
 - Impact : cohérent avec l'idempotence (aucun nouveau débit). À connaître.
 - Sévérité : informative. Bloquant : non. Décision : renvoyer à l'étudiant 2 (documenter). Statut : ouvert.
+- Mise à jour phase 2 : comportement documenté dans `docs/api.md` (189190c), à valider par l'étudiant 2. Statut : documenté.
 
 ### P2-009 : défi valable 120 s seulement
 - Lot : 2b. Étudiant responsable : 2 (`CHALLENGE_TTL_SECONDS`).
 - Impact : serré pour importer deux fichiers, saisir le TOTP et confirmer ; le serveur applique ce délai aussi à `/withdrawals/authorize`. Le DAB affiche un compte à rebours. Lien avec E2-9.
 - Sévérité : faible. Bloquant : non. Correction proposée : rendre le délai configurable. Décision : renvoyer à l'étudiant 2. Statut : ouvert.
+- Mise à jour phase 2 : corrigé par l'étudiant 4 (189190c) : `CHALLENGE_TTL_SECONDS` configurable (1 à 86400, défaut 120 inchangé), à valider par l'étudiant 2.
 
 ### P2-010 : le signer ne distingue pas un délai dépassé d'un backend indisponible
 - Lot : 2b. Étudiant responsable : 4 (lot 1, `deploy/atm-signer/server.js`).
@@ -326,6 +335,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : `GET /docs` et `GET /openapi.json` répondent directement sur le backend.
 - Impact : faible tant que le backend n'est pas publié ; nginx les masque (404). `scripts/smoke_test.py` dépend de `/openapi.json`.
 - Sévérité : faible. Bloquant : non. Décision : renvoyer à l'étudiant 2 (désactivation configurable en production). Statut : atténué par nginx, ouvert.
+- Mise à jour phase 2 : corrigé par l'étudiant 4 (189190c) : `ENABLE_API_DOCS=0` désactive ces routes (défaut : activées), à valider par l'étudiant 2. Si désactivé, adapter le healthcheck Compose et `scripts/smoke_test.py`.
 
 ### P2-012 : le signer ne propage pas l'IP du client aux routes DAB
 - Lot : 3. Responsable : 4 (lot 1, `deploy/atm-signer/server.js`).
@@ -337,6 +347,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Lot : 3. Responsable : 3 (script d'origine).
 - Observé : « Permission non accordée » à l'exécution directe. `deploy/nginx/gen-certs.sh` l'appelle avec `bash`.
 - Sévérité : informative. Bloquant : non. Décision : renvoyer à l'étudiant 3 (`chmod +x`). Statut : contourné.
+- Mise à jour phase 2 : corrigé par l'étudiant 4 (6205a41, `chmod +x`), à valider par l'étudiant 3. Le commentaire de `deploy/nginx/gen-certs.sh` (« non exécutable ») est périmé.
 
 ### P2-014 : `react-router` vulnérable dans les deux frontends (npm audit)
 - Lot : 7 (dépendance des lots 2a/2b). Responsable : 4 (frontend).
