@@ -165,6 +165,18 @@ describe('parcours avec TOTP (montant >= seuil)', () => {
     expect(screen.getByRole('button', { name: 'Valider le code' })).toBeDisabled();
   });
 
+  it('session TOTP verrouillee (429 fallback_required) : Rendez-vous a l\'agence, aucun retrait', async () => {
+    const fetchMock = installFetch(totpOverrides({ '/auth/totp/verify': () => errorResponse(429, 'fallback_required', { 'Retry-After': '900' }) }));
+    renderApp();
+    await toBiometricStep('1 000,00 DH');
+    verifyClick();
+    await screen.findByText('Second facteur');
+    fireEvent.change(screen.getByLabelText('Code à 6 chiffres'), { target: { value: '111111' } });
+    click('Valider le code');
+    await screen.findByRole('heading', { name: "Rendez-vous à l'agence" });
+    expect(callsTo(fetchMock, '/withdrawals/authorize')).toHaveLength(0);
+  });
+
   it('code deja utilise (replay_detected) : message dedie', async () => {
     installFetch(totpOverrides({ '/auth/totp/verify': () => errorResponse(409, 'replay_detected') }));
     renderApp();
