@@ -46,3 +46,19 @@ jobs:
       - run: pip install -e .
       - run: alembic -c backend/alembic.ini upgrade head
       - run: pytest -q backend/app/tests/test_postgres_concurrency.py
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Agency portal tests
+        working-directory: frontend/agency-portal
+        run: npm ci && npm test
+      - name: ATM interface tests
+        working-directory: frontend/atm-interface
+        run: npm ci && npm test
+      - name: ATM signer tests
+        working-directory: deploy/atm-signer
+        run: node --test
