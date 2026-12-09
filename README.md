@@ -26,8 +26,9 @@ inventés, la biométrie est **synthétique** (descripteurs de pixels, aucun mod
 pile ne télécharge aucun jeu de données), les certificats sont des **certificats de test**.
 `scripts/download_datasets.py` peut télécharger Olivetti et SOCOFing pour les expériences de
 l'étudiant 1 (hors pile Compose), et `biometrics/evaluation/results/metrics.json` contient
-encore, sous les clés `face` et `fingerprint`, d'anciens résultats Olivetti/SOCOFing à côté
-des résultats synthétiques (voir `biometrics/evaluation/results/README.md`). Ce n'est pas un
+encore, sous la clé `legacy_single_modality_olivetti_socofing` (obsolète, non servie par
+`GET /metrics`), d'anciens résultats Olivetti/SOCOFing à côté des résultats synthétiques (voir
+`biometrics/evaluation/results/README.md`). Ce n'est pas un
 déploiement de production et aucune conformité réglementaire n'est revendiquée.
 
 ### Prérequis
