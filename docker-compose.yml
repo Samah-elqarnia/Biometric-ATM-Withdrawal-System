@@ -1,0 +1,206 @@
+# Demonstration locale du retrait sans carte (donnees FICTIVES, biometrie SYNTHETIQUE, certificats
+# de TEST). Voir README.md, section « Demarrage avec Docker Compose ».
+#
+#   deploy/gen-env.sh                # secrets de test -> .env (ignore par git, mode 600)
+#   deploy/nginx/gen-certs.sh        # certificats de test -> deploy/nginx/certs/
+#   docker compose up -d --build
+#
+# Reseaux :
+#   edge      : seul reseau publie ; nginx uniquement (ports lies a BIND_ADDR, 127.0.0.1 par defaut).
+#   internal  : internal: true ; nginx, backend, atm-signer ; aucun acces Internet, aucune publication.
+#   db-net    : internal: true ; db, migrate, backend. nginx et le signer n'atteignent pas PostgreSQL.
+# Les secrets ne sont donnes qu'aux services qui en ont besoin (pas de env_file) :
+#   db : POSTGRES_PASSWORD | migrate : DATABASE_URL, SEED_* | backend : cles applicatives,
+#   ATM_KEYS (secret du DAB cote serveur), DATABASE_URL | atm-signer : ATM_ID, ATM_SECRET | nginx : aucun.
+name: atmdemo
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  db:
+    # PostgreSQL 16.15, epingle par digest (image locale postgres:16 au moment de l'ecriture).
+    image: postgres:16@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54
+    restart: unless-stopped
+    <<: *hardening
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]   # entrypoint officiel : chown du PGDATA puis gosu
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-atm}
+      POSTGRES_DB: ${POSTGRES_DB:-atm}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant, lancer deploy/gen-env.sh}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [db-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  migrate:
+    image: atmdemo-backend
+    build:
+      context: .
+      dockerfile: deploy/backend/Dockerfile
+    <<: *hardening
+    restart: "no"
+    command: ["/usr/local/bin/migrate-and-seed.sh"]
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atm}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-atm}
+      SEED_MODE: ${SEED_MODE:-first}
+      SEED_STAFF_PASSWORD: ${SEED_STAFF_PASSWORD:?SEED_STAFF_PASSWORD manquant, lancer deploy/gen-env.sh}
+      SEED_ATM_ID: ${ATM_ID:?ATM_ID manquant, lancer deploy/gen-env.sh}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [db-net]
+
+  backend:
+    image: atmdemo-backend
+    build:
+      context: .
+      dockerfile: deploy/backend/Dockerfile
+    restart: unless-stopped
+    <<: *hardening
+    read_only: true
+    tmpfs: [/tmp]
+    # Un seul worker (limiteurs et nonces en memoire). --forwarded-allow-ips = IP fixe de nginx, jamais « * ».
+    command:
+      - python
+      - -m
+      - uvicorn
+      - backend.app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - "1"
+      - --proxy-headers
+      - --forwarded-allow-ips
+      - ${NGINX_IP:-172.28.10.10}
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atm}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-atm}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET manquant, lancer deploy/gen-env.sh}
+      AUDIT_HMAC_KEY: ${AUDIT_HMAC_KEY:?AUDIT_HMAC_KEY manquant, lancer deploy/gen-env.sh}
+      TEMPLATE_ENCRYPTION_KEYS: ${TEMPLATE_ENCRYPTION_KEYS:?TEMPLATE_ENCRYPTION_KEYS manquant, lancer deploy/gen-env.sh}
+      TEMPLATE_KEY_VERSION: ${TEMPLATE_KEY_VERSION:-v1}
+      ATM_KEYS: ${ATM_KEYS:?ATM_KEYS manquant, lancer deploy/gen-env.sh}
+      TOTP_THRESHOLD_DH: ${TOTP_THRESHOLD_DH:-1000}
+      DEMO_INITIAL_BALANCE: ${DEMO_INITIAL_BALANCE:-5000.00}
+      ENABLE_EVALUATION_METRICS: ${ENABLE_EVALUATION_METRICS:-0}
+      # Pas de CORS_ORIGINS : un seul origine HTTPS (nginx). Pas de ATM_SECRET : le backend lit ATM_KEYS.
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks: [internal, db-net]
+    healthcheck:
+      # /openapi.json est servi par le backend (masque par nginx) ; aucune route ajoutee.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3).read()"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  atm-signer:
+    image: atmdemo-atm-signer
+    build:
+      context: deploy/atm-signer
+    restart: unless-stopped
+    <<: *hardening
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      ATM_ID: ${ATM_ID:?ATM_ID manquant, lancer deploy/gen-env.sh}
+      ATM_SECRET: ${ATM_SECRET:?ATM_SECRET manquant, lancer deploy/gen-env.sh}
+      ATM_BACKEND_ORIGIN: http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks: [internal]
+    healthcheck:
+      # Le signer n'a que quatre routes POST : sonde TCP, sans route dediee.
+      test: ["CMD", "node", "-e", "const s=require('net').connect(8080,'127.0.0.1');s.on('connect',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  nginx:
+    image: atmdemo-nginx
+    build:
+      context: .
+      dockerfile: deploy/nginx/Dockerfile
+    restart: unless-stopped
+    <<: *hardening
+    # Le processus maitre demarre en root (image officielle) : capacites strictement necessaires,
+    # chacune verifiee en la retirant (nginx s'arrete) : SETUID et SETGID (processus de travail sous
+    # l'utilisateur nginx), CHOWN (repertoires temporaires), DAC_READ_SEARCH (lecture de server.key,
+    # mode 600, proprietaire hote). NET_BIND_SERVICE est inutile : Docker >= 20.10 regle
+    # net.ipv4.ip_unprivileged_port_start=0 dans le conteneur (verifie : nginx ecoute 80/443 sans).
+    cap_add: [CHOWN, SETUID, SETGID, DAC_READ_SEARCH]
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /run   # contient /run/https-redirect.conf, cible du lien /etc/nginx/https-redirect.conf, et le pid
+      - /tmp
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+      PUBLIC_HTTPS_PORT: ${PUBLIC_HTTPS_PORT:-8443}
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${PUBLIC_HTTPS_PORT:-8443}:443"
+      - "${BIND_ADDR:-127.0.0.1}:${PUBLIC_HTTP_PORT:-8081}:80"
+    volumes:
+      # Certificats de TEST (deploy/nginx/gen-certs.sh), jamais copies dans l'image. Si le repertoire
+      # est absent, Compose echoue (create_host_path: false) au lieu de creer un repertoire vide.
+      - type: bind
+        source: ./deploy/nginx/certs
+        target: /etc/nginx/certs
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      backend:
+        condition: service_healthy
+      atm-signer:
+        condition: service_healthy
+    networks:
+      edge: {}
+      internal:
+        ipv4_address: ${NGINX_IP:-172.28.10.10}
+    healthcheck:
+      test: ["CMD", "wget", "--no-check-certificate", "-q", "-O", "/dev/null", "https://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+networks:
+  edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.28.11.0/24}
+  internal:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${INTERNAL_SUBNET:-172.28.10.0/24}
+  db-net:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: ${DB_SUBNET:-172.28.12.0/24}
+
+volumes:
+  pgdata:
