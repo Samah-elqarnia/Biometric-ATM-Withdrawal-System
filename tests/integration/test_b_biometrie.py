@@ -1,7 +1,7 @@
 """Scenario B : biometrie (integration, donnees SYNTHETIQUES ; ne mesure pas la precision reelle)."""
 import pytest
 
-from helpers import SCORE_WORDS, capture, code_of, flat_png
+from helpers import SCORE_WORDS, code_of, flat_png
 
 pytestmark = pytest.mark.scenario("B")
 

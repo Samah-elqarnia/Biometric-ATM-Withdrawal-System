@@ -1,6 +1,4 @@
 """Scenario F : cycle de vie (suspension, reactivation, mise a jour, revocation)."""
-from decimal import Decimal
-
 import pytest
 
 from helpers import capture, code_of

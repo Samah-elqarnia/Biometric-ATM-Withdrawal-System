@@ -6,7 +6,6 @@ from pathlib import Path
 import json
 import random
 import zipfile
-import subprocess
 import numpy as np
 from scipy.io import loadmat
 from PIL import Image
@@ -154,7 +153,6 @@ def fingerprint_experiment(max_pairs: int = 250) -> dict:
     root = extract_zip("socofing")
     real_files = find_files(root, (".bmp", ".png", ".jpg"))
     real_files = [path for path in real_files if "/Real/" in path.as_posix()]
-    altered_files = [path for path in real_files if False]
 
     all_bmp = find_files(root, (".bmp", ".png", ".jpg"))
     altered_bmp = [

@@ -1,7 +1,7 @@
 """Scenario A : enrolement (complement de B a H, cas simples)."""
 import pytest
 
-from helpers import SCORE_WORDS, capture, code_of, flat_png
+from helpers import capture, code_of, flat_png
 
 pytestmark = pytest.mark.scenario("A")
 
