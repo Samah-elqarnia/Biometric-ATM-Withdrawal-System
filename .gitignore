@@ -27,3 +27,5 @@ certs/
 *.png
 *.bmp
 *.pdf
+# sorties régénérables de scripts/run_experiments.py (E1-6)
+biometrics/evaluation/results_experiments/
