@@ -78,6 +78,10 @@ python scripts/run_experiments.py
 python biometrics/examples/real_dataset_demo.py
 ```
 
+`real_dataset_demo.py` associe un visage Olivetti à une empreinte SOCOFing (deux personnes
+différentes) : association **artificielle**, démonstration technique de l'API, hors évaluation. Il
+affiche un avertissement à l'exécution ; ne jamais s'en servir pour mesurer FAR, FRR ou EER.
+
 `python biometrics/examples/demo.py` échoue avec `ModuleNotFoundError: biometrics`
 si le paquet n'est pas installé : utiliser `pip install -e .` ou la forme
 `python -m biometrics.examples.demo` lancée depuis la racine.

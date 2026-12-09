@@ -1,5 +1,14 @@
-"""Demonstrate enrollment and verification using downloaded public datasets."""
+"""Demonstrate enrollment and verification using downloaded public datasets.
 
+WARNING: ARTIFICIAL PAIRING. This script combines an Olivetti face with a SOCOFing
+fingerprint, two public datasets of different people. No real person has both
+modalities here. It is a technical demonstration of the API only, NOT an
+evaluation: never use its output to measure FAR, FRR or EER. The official
+evaluation (``scripts/run_experiments.py``, ``biometrics/evaluation/``) pairs
+synthetic captures of the same synthetic identity.
+"""
+
+import sys
 from io import BytesIO
 from pathlib import Path
 
@@ -15,6 +24,11 @@ from biometrics.api import (
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+PAIRING_WARNING = (
+    "WARNING: artificial pairing (Olivetti face + SOCOFing fingerprint, different people). "
+    "Technical demonstration only, not an evaluation: do not use for FAR/FRR/EER."
+)
 
 
 def olivetti_face(index: int) -> bytes:
@@ -49,6 +63,7 @@ def first_socofing_pair() -> tuple[bytes, bytes]:
 
 
 def main() -> None:
+    print(PAIRING_WARNING, file=sys.stderr)
     face_template = extract_face_template(olivetti_face(0))
     fingerprint_template = extract_fingerprint_template(
         first_socofing_pair()[0]
@@ -61,6 +76,7 @@ def main() -> None:
         fingerprint_template,
     )
     print(result)
+    print(PAIRING_WARNING, file=sys.stderr)
 
 
 if __name__ == "__main__":
