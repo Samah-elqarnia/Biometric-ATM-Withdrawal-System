@@ -204,3 +204,64 @@ def test_totp_rate_limit_sends_retry_after(context, monkeypatch):
     assert response.status_code == 429
     assert response.json()["detail"]["code"] == "rate_limited"
     assert 1 <= int(response.headers["retry-after"]) <= 60
+
+
+def test_totp_rate_limit_429_is_audited(context, monkeypatch):
+    """E3-9 (journalisation) : le 429 du TOTP laisse un evenement d'audit, sans changer la limite."""
+    monkeypatch.setattr(auth, "TOTP_LIMITER", RateLimiter(limit=5, window_seconds=60))
+    monkeypatch.setattr(auth, "_TOTP_AUDITED", {})
+    http, db = context["http"], context["db"]
+    for _ in range(5):
+        assert http.post(
+            "/auth/totp/verify", json={"session_id": "s-1", "code": "000000"}
+        ).status_code == 404
+    assert _events(db, "totp_rate_limited") == []
+    response = http.post("/auth/totp/verify", json={"session_id": "s-1", "code": "000000"})
+    assert response.status_code == 429
+    assert response.json()["detail"]["code"] == "rate_limited"
+    assert set(response.json()["detail"]) == {"code", "message"}
+    events = _events(db, "totp_rate_limited")
+    assert len(events) == 1
+    assert events[0].detail == "s-1"
+    assert verify_stored_chain(db)["valid"] is True
+    # Au plus un evenement par session et par fenetre : un flot de requetes ne gonfle pas le journal,
+    # et la reponse reste le meme 429.
+    again = http.post("/auth/totp/verify", json={"session_id": "s-1", "code": "000000"})
+    assert again.status_code == 429
+    assert len(_events(db, "totp_rate_limited")) == 1
+
+
+def test_totp_rate_limit_429_survives_audit_failure(context, monkeypatch):
+    """Une ecriture d'audit en echec ne remplace jamais le 429."""
+    monkeypatch.setattr(auth, "TOTP_LIMITER", RateLimiter(limit=5, window_seconds=60))
+    monkeypatch.setattr(auth, "_TOTP_AUDITED", {})
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("audit down")
+
+    monkeypatch.setattr(auth, "record", boom)
+    http = context["http"]
+    for _ in range(5):
+        assert http.post(
+            "/auth/totp/verify", json={"session_id": "s-2", "code": "000000"}
+        ).status_code == 404
+    response = http.post("/auth/totp/verify", json={"session_id": "s-2", "code": "000000"})
+    assert response.status_code == 429
+    assert response.json()["detail"]["code"] == "rate_limited"
+
+
+def test_inactive_account_with_right_password_looks_like_wrong_password(secure, clock):
+    """B2 : un compte inactif ne se distingue pas d'un mauvais mot de passe pour le client."""
+    http, db = secure["http"], secure["db"]
+    wrong = _login(http, username="supervisor-e2e", password="wrong-password")
+    user = db.scalar(select(auth.User).where(auth.User.username == "supervisor-e2e"))
+    user.status = "disabled"
+    db.commit()
+    inactive = _login(http, username="supervisor-e2e")  # bon mot de passe
+    assert inactive.status_code == wrong.status_code == 401
+    assert inactive.json() == wrong.json() == {
+        "detail": {"code": "authentication_failed", "message": "Invalid credentials"}
+    }
+    assert inactive.headers["www-authenticate"] == wrong.headers["www-authenticate"]
+    # Le journal serveur garde la cause ; rien ne fuit vers le client.
+    assert any(e.detail == "inactive" for e in _events(db, "staff_login_failed"))
