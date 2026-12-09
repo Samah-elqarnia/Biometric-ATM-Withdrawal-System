@@ -28,6 +28,12 @@ Attention, cette association est **fonctionnelle, pas réelle** : Olivetti
 (visages) et SOCOFing (empreintes) décrivent des personnes différentes et non
 appariées. `pairs.csv` donne la source exacte de chaque fichier.
 
+**Usage limité à la démonstration fonctionnelle.** L'association
+Olivetti/SOCOFing ne sert qu'à exercer le parcours `/enroll` puis `/verify`
+de bout en bout. Elle ne doit **jamais** servir au calcul de FAR/FRR/EER ni à
+aucune conclusion de performance : une évaluation exige des modalités de la
+même personne (§3.1 du document de répartition).
+
 ## Doublons de visages
 
 Olivetti ne contient que 40 sujets. La sélection parcourt donc les sujets
