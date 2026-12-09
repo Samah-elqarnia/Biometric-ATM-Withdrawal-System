@@ -33,10 +33,13 @@ déploiement de production et aucune conformité réglementaire n'est revendiqu�
 ### Prérequis
 
 Docker (testé avec Docker 29 et Compose v5), `openssl` et `curl`. Pour le script de fumée et
-les tests Python, un environnement `.venv` du dépôt (voir `backend/README.md`).
+les tests Python, un environnement `.venv` à la racine du dépôt (Python 3.12) :
 
 ```bash
 docker --version && docker compose version && openssl version
+python3 -m venv .venv
+.venv/bin/python -m pip install -r biometrics/requirements.txt -r backend/requirements.txt -r security/requirements.txt
+.venv/bin/python -m pip install -e .
 ```
 
 ### Configuration, secrets et certificats de test
