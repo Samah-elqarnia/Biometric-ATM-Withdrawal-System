@@ -175,5 +175,5 @@ def test_c14_transaction_repetee_un_seul_debit(stack):
 
 
 def test_c15_autorisations_concurrentes():
-    pytest.skip("NON EXECUTE : hors perimetre de ce passage (priorite AGENTS.md : C sans concurrence) ; "
+    pytest.skip("NON EXECUTE : hors perimetre de ce passage (priorite du plan de tests : C sans concurrence) ; "
                 "serialisation par verrou de ligne PostgreSQL non verifiee ici")
