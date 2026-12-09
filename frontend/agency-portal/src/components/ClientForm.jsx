@@ -47,10 +47,10 @@ export default function ClientForm({ value, onChange, errors = {}, disabled = fa
             secours est possible à l'agence, avec vérification de la CNIE et approbation d'un superviseur.
           </li>
           <li>
-            <strong>Vos droits</strong> : demandes à adresser à l'agence. Dans ce prototype, la
-            révocation de l'enrôlement efface vos gabarits biométriques et la mise à jour les
-            remplace ; la rectification et l'effacement de l'identité civile (nom, CNIE, coordonnées)
-            ne sont pas implémentés.
+            <strong>Vos droits</strong> : demandes à adresser à l'agence. La suppression du client efface vos gabarits biométriques et
+            votre secret TOTP, et votre identité civile est anonymisée (nom, CNIE, téléphone, e-mail). Les
+            entrées du journal d'audit sont conservées, sans donnée personnelle. La mise à jour remplace vos
+            gabarits ; la rectification de l'identité civile n'est pas implémentée dans ce prototype.
           </li>
         </ul>
       </section>
