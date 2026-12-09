@@ -2,8 +2,8 @@
 
 - **Date** : 8 décembre 2026. **Branche** : `feature/frontend`. **Base** : `ae962c3` (merge `feature/securite`).
 - **Référentiels** : `docs/Repartition_projet_biometrique.pdf` (sections 1 à 9) et `docs/Projet_Système biométrique multimodal_v2.0.0.pdf`.
-- **Méthode** : quatre auditeurs en lecture seule (outils Read, Grep, Glob et Bash, sans Write ni Edit) ont travaillé dans un venv jetable, avec des PostgreSQL 16 jetables sous Docker (ports 55433 et 55434) et le backend réel servi par uvicorn. Ils ont exécuté les tests, appelé les routes avec curl et lu le code.
-- **État du dépôt** : aucun fichier suivi n'a été modifié (`git status` propre). Les `__pycache__` créés pendant l'audit ont été supprimés.
+- **Méthode** : audit en lecture seule, dans un venv jetable, avec des PostgreSQL 16 jetables sous Docker et le backend réel servi par uvicorn : exécution des tests, appels des routes avec curl, lecture du code.
+- **État du dépôt** : aucun fichier suivi n'a été modifié pendant l'audit initial. Les sections 2 à 4 portent ensuite les statuts mis à jour en fin de phase 2.
 
 Légende :
 - **Gravité** : BLOQUANT (le frontend ne peut pas fonctionner), IMPORTANT (non conforme au document ou au sujet), MINEUR.
@@ -12,7 +12,7 @@ Légende :
 
 ---
 
-## 0. Résultats des tests
+## 0. Résultats des tests (audit initial, 8 décembre 2026)
 
 | Suite | Commande | Résultat |
 |---|---|---|
@@ -180,41 +180,46 @@ Conformes (VÉRIFIÉ) :
 
 ---
 
-## 5. Messages aux étudiants
+## 5. Transmission aux étudiants
 
-Les messages destinés aux étudiants 1, 2 et 3 sont dans `docs/phase2_reports/messages_etudiants.md`.
+Chaque constat porte sa décision (« À RENVOYER à l'étudiant N », « corrigé par l'étudiant 4 »).
+Les constats ont été transmis aux étudiants 1, 2 et 3 ; les corrections faites par l'étudiant 4
+restent **à valider** par l'étudiant propriétaire du code.
 
 ---
 
 ## 6. Récapitulatif par étudiant
 
-Compteurs d'après les statuts des sections 2 à 4 (audit initial) et « Découvertes phase 2 » (fin de phase 2).
+Compteurs recalculés à partir des statuts actuels des sections 1 à 4 et de « Découvertes phase 2 ».
+« Traités » regroupe les points corrigés ou documentés par l'étudiant 4, à valider.
 
-| Étudiant | Tests | BLOQUANT | IMPORTANT | MINEUR | À renvoyer | Corrigés (suivi) | Restants (suivi) | Découvertes phase 2 ouvertes |
-|---|---|---|---|---|---|---|---|---|
-| 1 : biométrie | 24/24 ✅ | 0 | 8 (E1-1 à E1-8) | 5 | 13 | 0 / 13 | 13 (E1-1 à E1-13, non touchés) | 1 (P2-005) |
-| 2 : backend | 20/20 + PostgreSQL ✅ | 2 (B1/E2-1 contourné, B2/E2-2) | 6 (E2-3 à E2-8) | 9 | 16 | 11 / 17 (E2-1 à E2-8, E2-11, E2-12, E2-16 ; G1 à G6) | 6 (E2-9, E2-10, E2-13, E2-14, E2-15, E2-17) | 7 (P2-001, 002, 003, 007, 008, 009, 011) |
-| 3 : sécurité | 58/58 + 6/6 ✅ | 1 (B3/E3-1) | 5 (E3-2 à E3-6) | 8 | 12 | 9 / 14 (E3-2, E3-3, E3-4, E3-6, E3-7, E3-8, E3-10, E3-11, E3-13 ; G5, G7 à G10, G12) | 4 (E3-1 partiel : signer livré, mTLS non livré ; E3-5 ; E3-9 ; E3-12 non livré) + E3-14 sans action | 3 (P2-004, 006, 013) |
-| 4 : moi | 9 signer, 159 portail, 223 DAB ✅ | — | — | 1 (E4-1) | — | 1 / 2 (E4-1) | 1 (E4-2 : rapport et présentation) | 2 ouvertes (P2-012, P2-014) ; P2-010 clos |
+| Étudiant | Tests actuels | Constats | Traités | Partiels | Ouverts | Découvertes phase 2 |
+|---|---|---|---|---|---|---|
+| 1 : biométrie | 27 réussis | 13 (E1-1 à E1-13) | 6 (E1-5, E1-6, E1-7, E1-10, E1-11, E1-13 ; E1-13 sans la normalisation) | 0 | 7 (E1-1, E1-2, E1-3, E1-4, E1-8, E1-9, E1-12) | P2-005 ouvert (contenu de `metrics.json`) |
+| 2 : backend | 143 réussis, 2 ignorés (PostgreSQL) | 17 (E2-1 à E2-17) | 12 (E2-1 à E2-9, E2-11, E2-12, E2-16) | 0 | 5 (E2-10, E2-13, E2-14, E2-15, E2-17) | ouverts : P2-001, 002, 003 ; partiel : P2-007 ; traités : P2-008, 009, 011 |
+| 3 : sécurité | 69 réussis | 14 (E3-1 à E3-14) | 9 (E3-2, 3, 4, 6, 7, 8, 10, 11, 13 ; E3-6 et E3-13 en partie) | 2 (E3-1 : signer livré, mTLS non ; E3-9 : 429 journalisé, limite inchangée) | 2 (E3-5 ; E3-12 sans objet sans mTLS) ; E3-14 sans action | ouverts : P2-004, 006 ; traité : P2-013 |
+| 4 : intégration | signer 9, portail 159, DAB 223 | 2 (E4-1, E4-2) | 1 (E4-1) | 1 (E4-2 : rapport et présentation à faire) | 0 | ouverts : P2-012, P2-014 ; clos : P2-010 |
 
 ---
 
 ## 7. Conclusion de fin de phase 2
 
-**État final** : les sept lots techniques sont terminés (signer, portail agence, DAB simulé, nginx TLS, Docker Compose, tests d'intégration, `docs/demo.md`). Les trois blocages de l'audit initial sont levés :
-- **B1 (CORS)** : contourné par l'architecture même origine (nginx), sans modifier le backend ;
-- **B2 (`account_id` / `template_id`)** : traité par les corrections de l'étudiant 4 sur le backend (G1 à G6, à valider par l'étudiant 2) ;
-- **B3 (authentification du DAB)** : signer livré. **Le mTLS n'est pas livré** (HTTPS simple, certificat de test) et E3-5 (corps non signé par les en-têtes `X-ATM-*`) reste ouvert ; le corps d'un retrait est protégé par `X-Transaction-Signature`.
+**État** : les sept lots techniques sont livrés (signer, portail agence, DAB simulé, nginx TLS,
+Docker Compose, tests d'intégration, `docs/demo.md`). Les trois blocages de l'audit initial sont levés :
+- **B1 (CORS)** : contourné par l'architecture même origine (nginx) ;
+- **B2 (`account_id` / `template_id`)** : traité (G1), à valider par l'étudiant 2 ;
+- **B3 (authentification du DAB)** : signer livré. **Le mTLS n'est pas implémenté** (TLS simple,
+  certificats de test) et E3-5 (corps non couvert par les en-têtes `X-ATM-*`) reste ouvert ; le
+  corps d'un retrait est protégé par `X-Transaction-Signature`.
 
-**Preuves** : pytest étudiants 1 à 3 : 221 réussis, 2 ignorés ; signer : 9 ; portail : 159 ; DAB : 223 ; script de fumée Compose : 74 réussis ; suite d'intégration : 67 réussis, 11 non exécutés (parcours navigateur, concurrence, suppression de client, accès direct à une route frontend). Aucun parcours dans un navigateur réel n'a été exécuté.
+**Tests unitaires** (relancés en fin de phase 2) : pytest des étudiants 1 à 3 : 239 réussis,
+2 ignorés (tests PostgreSQL sans base) ; signer : 9 ; portail : 159 ; DAB : 223.
+**Pile Compose** (dernière exécution, lot 7) : script de fumée 74 réussis ; suite d'intégration
+67 réussis, 11 non exécutés (parcours navigateur, concurrence, suppression de client, accès
+direct à une route frontend). Aucun parcours dans un navigateur réel n'a été exécuté.
 
-**Défauts ouverts** (audit initial et « Découvertes phase 2 ») :
-- étudiant 1 : 13 constats E1 non touchés + 1 découverte (P2-005) ;
-- étudiant 2 : 6 constats restants + 7 découvertes (P2-001, 002, 003, 007, 008, 009, 011) ;
-- étudiant 3 : 4 constats restants (E3-1 partiel, E3-5, E3-9, E3-12) + 3 découvertes (P2-004, 006, 013) ;
-- étudiant 4 : 2 découvertes ouvertes (P2-012, P2-014) ; E4-2 (rapport et présentation) à faire.
-
-Aucun de ces défauts ne bloque la démonstration. Détail, limites et commandes de reproduction : `docs/phase2_reports/synthese_finale.md`. Messages aux étudiants : `docs/phase2_reports/messages_etudiants.md`. Aucune conformité à la loi 09-08 ni autorisation de la CNDP n'est revendiquée.
+**Défauts ouverts** : voir le tableau de la section 6. Aucun ne bloque la démonstration.
+Aucune conformité à la loi 09-08 ni autorisation de la CNDP n'est revendiquée.
 
 ---
 
@@ -241,8 +246,8 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
   - E3-5 (signature du corps), non corrigé malgré le signer livré en phase 2 ;
   - B3/E3-1 : signer livré en phase 2, mais mTLS non livré ; E3-12 (`.p12`) non livré ;
   - l'usage unique du jeton d'approbation ;
-  - E2-9, E2-10, E2-13, E2-14, E2-15, E2-17 ;
-  - tout `biometrics/` (E1-1 à E1-13).
+  - E2-10, E2-13, E2-14, E2-15, E2-17 ;
+  - `biometrics/` : E1-1 à E1-4, E1-8, E1-9, E1-12.
 
 ## Découvertes phase 2
 
@@ -307,7 +312,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : suspendu et inconnu donnent la même réponse (probablement voulu : pas d'énumération).
 - Impact : le DAB ne peut pas distinguer les deux cas et affiche un texte unique, ce qui est le comportement souhaité.
 - Sévérité : informative. Bloquant : non. Décision : renvoyer à l'étudiant 2 (confirmer l'intention, retirer le code mort ou le documenter). Statut : ouvert.
-- Mise à jour phase 2 : comportement documenté dans `docs/api.md` (189190c), à valider par l'étudiant 2 ; code mort `client_not_active` laissé ouvert (décision de l'étudiant 2).
+- Mise à jour phase 2 : comportement documenté dans `docs/api.md` (189190c), à valider par l'étudiant 2 ; code mort `client_not_active` laissé ouvert (décision de l'étudiant 2). Statut actuel : partiel.
 
 ### P2-008 : un rejeu idempotent renvoie la première transaction avant tout contrôle d'état
 - Lot : 2b. Étudiant responsable : 2.
@@ -315,13 +320,13 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : après suspension du compte, rejouer la même clé renvoie la transaction exécutée.
 - Impact : cohérent avec l'idempotence (aucun nouveau débit). À connaître.
 - Sévérité : informative. Bloquant : non. Décision : renvoyer à l'étudiant 2 (documenter). Statut : ouvert.
-- Mise à jour phase 2 : comportement documenté dans `docs/api.md` (189190c), à valider par l'étudiant 2. Statut : documenté.
+- Mise à jour phase 2 : comportement documenté dans `docs/api.md` (189190c), à valider par l'étudiant 2. Statut actuel : documenté.
 
 ### P2-009 : défi valable 120 s seulement
 - Lot : 2b. Étudiant responsable : 2 (`CHALLENGE_TTL_SECONDS`).
 - Impact : serré pour importer deux fichiers, saisir le TOTP et confirmer ; le serveur applique ce délai aussi à `/withdrawals/authorize`. Le DAB affiche un compte à rebours. Lien avec E2-9.
 - Sévérité : faible. Bloquant : non. Correction proposée : rendre le délai configurable. Décision : renvoyer à l'étudiant 2. Statut : ouvert.
-- Mise à jour phase 2 : corrigé par l'étudiant 4 (189190c) : `CHALLENGE_TTL_SECONDS` configurable (1 à 86400, défaut 120 inchangé), à valider par l'étudiant 2.
+- Mise à jour phase 2 : corrigé par l'étudiant 4 (189190c) : `CHALLENGE_TTL_SECONDS` configurable (1 à 86400, défaut 120 inchangé), à valider par l'étudiant 2. Statut actuel : corrigé.
 
 ### P2-010 : le signer ne distingue pas un délai dépassé d'un backend indisponible
 - Lot : 2b. Étudiant responsable : 4 (lot 1, `deploy/atm-signer/server.js`).
@@ -335,7 +340,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Observé : `GET /docs` et `GET /openapi.json` répondent directement sur le backend.
 - Impact : faible tant que le backend n'est pas publié ; nginx les masque (404). `scripts/smoke_test.py` dépend de `/openapi.json`.
 - Sévérité : faible. Bloquant : non. Décision : renvoyer à l'étudiant 2 (désactivation configurable en production). Statut : atténué par nginx, ouvert.
-- Mise à jour phase 2 : corrigé par l'étudiant 4 (189190c) : `ENABLE_API_DOCS=0` désactive ces routes (défaut : activées), à valider par l'étudiant 2. Si désactivé, adapter le healthcheck Compose et `scripts/smoke_test.py`.
+- Mise à jour phase 2 : corrigé par l'étudiant 4 (189190c) : `ENABLE_API_DOCS=0` désactive ces routes (défaut : activées), à valider par l'étudiant 2. Si désactivé, adapter le healthcheck Compose et `scripts/smoke_test.py`. Statut actuel : corrigé.
 
 ### P2-012 : le signer ne propage pas l'IP du client aux routes DAB
 - Lot : 3. Responsable : 4 (lot 1, `deploy/atm-signer/server.js`).
@@ -347,7 +352,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Lot : 3. Responsable : 3 (script d'origine).
 - Observé : « Permission non accordée » à l'exécution directe. `deploy/nginx/gen-certs.sh` l'appelle avec `bash`.
 - Sévérité : informative. Bloquant : non. Décision : renvoyer à l'étudiant 3 (`chmod +x`). Statut : contourné.
-- Mise à jour phase 2 : corrigé par l'étudiant 4 (6205a41, `chmod +x`), à valider par l'étudiant 3. Le commentaire de `deploy/nginx/gen-certs.sh` (« non exécutable ») est périmé.
+- Mise à jour phase 2 : corrigé par l'étudiant 4 (6205a41, `chmod +x`), à valider par l'étudiant 3. Le commentaire de `deploy/nginx/gen-certs.sh` (« non exécutable ») est périmé. Statut actuel : corrigé.
 
 ### P2-014 : `react-router` vulnérable dans les deux frontends (npm audit)
 - Lot : 7 (dépendance des lots 2a/2b). Responsable : 4 (frontend).
