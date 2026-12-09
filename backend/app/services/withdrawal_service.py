@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,7 @@ from backend.app.config import (
 )
 from backend.app.errors import normalize_detail
 from backend.app.models import (
-    Account, AtmDevice, AuthChallenge, AuthSession,
+    Account, AtmDevice, AuditEvent, AuthChallenge, AuthSession,
     BiometricTemplate, Client, SubjectLink, Transaction,
 )
 from backend.app.services.account_service import check_funds_and_limits, require_active
@@ -132,6 +132,47 @@ def _fallback_required(retry_after: int) -> HTTPException:
         429, {"code": "fallback_required", "message": FALLBACK_MESSAGE},
         headers={"Retry-After": str(retry_after)},
     )
+
+
+#: Consecutive wrong TOTP codes on one verification session before it is locked (R-105).
+TOTP_MAX_FAILURES = 3
+
+
+def blocked_session_error(db: Session, session: AuthSession) -> HTTPException:
+    """The 429 ``fallback_required`` answer for a session locked by TOTP failures."""
+    client = db.get(Client, session.client_id)
+    now = datetime.now(timezone.utc)
+    retry_after = _fallback_retry_after(client, now) if client else None
+    return _fallback_required(retry_after or client_failed_window_seconds())
+
+
+def register_totp_failure(db: Session, session: AuthSession) -> HTTPException | None:
+    """After a recorded ``totp_failed``: lock the session on the third failure.
+
+    The failures of a session are the ``totp_failed`` audit events carrying its id
+    (persistent, no new column). The lock marks the session ``blocked`` and puts the
+    client in the same branch-fallback state as three biometric refusals, for the
+    same configured window, so the ATM shows the same ``fallback_required`` answer.
+    Returns that 429 to raise, or None while the session is not locked. Commits when
+    it locks; the caller commits otherwise.
+    """
+    failures = db.scalar(
+        select(func.count()).select_from(AuditEvent).where(
+            AuditEvent.event_type == "totp_failed", AuditEvent.detail == session.id,
+        )
+    )
+    if failures < TOTP_MAX_FAILURES:
+        return None
+    session.status = "blocked"
+    client = db.scalar(select(Client).where(Client.id == session.client_id).with_for_update())
+    now = datetime.now(timezone.utc)
+    client.failed_verifications = max(
+        client.failed_verifications or 0, client_max_failed_verifications(),
+    )
+    client.last_failed_at = now
+    record(db, "totp_session_locked", subject_id=client.id, detail=session.id)
+    db.commit()
+    return blocked_session_error(db, session)
 
 
 def _register_failure(
