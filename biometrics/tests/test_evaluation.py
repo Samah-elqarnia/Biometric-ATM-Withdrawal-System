@@ -40,6 +40,21 @@ def test_committed_demo_thresholds_match_api_configuration():
     assert report["threshold_selection"]["fusion"] == FUSION_THRESHOLD
 
 
+def test_committed_metrics_isolate_the_legacy_olivetti_socofing_results():
+    """S-064: the obsolete single-modality results no longer sit next to the current ones."""
+    file = Path(__file__).resolve().parents[1] / "evaluation/results/metrics.json"
+    report = json.loads(file.read_text(encoding="utf-8"))
+    assert "face" not in report and "fingerprint" not in report
+    legacy = report["legacy_single_modality_olivetti_socofing"]
+    assert set(legacy) >= {"status", "note", "face", "fingerprint"}
+    assert legacy["status"] == "obsolete"
+    assert legacy["face"]["dataset"] == "Olivetti Faces"
+    assert legacy["fingerprint"]["dataset"] == "SOCOFing"
+    # The keys of the current protocol are untouched.
+    assert set(report["test_results"]) == {"face", "fingerprint", "fusion"}
+    assert report["threshold_selection"]["face"] == FACE_THRESHOLD
+
+
 def test_fusion_roc_and_rates_use_three_threshold_decision():
     result = calculate_gated_metrics(
         [0.9], [0.99], [0.9], [0.8],
