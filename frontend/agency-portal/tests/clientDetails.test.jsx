@@ -16,6 +16,7 @@ function backend(client = CLIENT, overrides = {}) {
     if (key === 'POST /accounts/a1/suspend') return jsonResponse({ status: 'suspended' });
     if (key === 'POST /accounts/a1/reactivate') return jsonResponse({ status: 'active' });
     if (key === 'DELETE /templates/t1') return jsonResponse({ status: 'revoked' });
+    if (key === 'DELETE /clients/c1') return jsonResponse({ status: 'deleted' });
     if (key === 'PUT /templates/t1') return jsonResponse({ status: 'updated' });
     return jsonResponse({ detail: { code: 'not_found', message: 'x' } }, { status: 404 });
   });
@@ -205,5 +206,59 @@ describe('ClientDetails : operations avec confirmation', () => {
     release();
     await screen.findByText('Compte suspendu.');
     expect(mutations(fetchMock)).toHaveLength(1);
+  });
+});
+
+describe('ClientDetails : suppression du client', () => {
+  it('bouton reserve au superviseur ; agent : absent', async () => {
+    backend();
+    const { unmount } = view('agent');
+    await screen.findByText('Test Sara');
+    expect(screen.queryByRole('button', { name: 'Supprimer le client' })).not.toBeInTheDocument();
+    unmount();
+    view('supervisor');
+    await screen.findByText('Test Sara');
+    expect(screen.getByRole('button', { name: 'Supprimer le client' })).toBeInTheDocument();
+  });
+
+  it('confirmation explicite, rien envoye avant, puis DELETE /clients/c1', async () => {
+    const user = userEvent.setup();
+    const fetchMock = backend();
+    view('supervisor');
+    await user.click(await screen.findByRole('button', { name: 'Supprimer le client' }));
+    const dialog = screen.getByRole('dialog', { name: 'Supprimer le client' });
+    expect(dialog).toHaveTextContent('irréversible');
+    expect(dialog).toHaveTextContent('anonymisée');
+    await user.click(within(dialog).getByRole('button', { name: 'Annuler' }));
+    expect(mutations(fetchMock)).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Supprimer le client' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Supprimer' }));
+    expect(await screen.findByText('Client supprimé.')).toBeInTheDocument();
+    const [m] = mutations(fetchMock);
+    expect(m).toMatchObject({ url: '/api/clients/c1', method: 'DELETE' });
+    expect(m.body).toBeUndefined();
+  });
+
+  it('un client revoque peut etre supprime ; un client deja supprime n offre plus aucune action', async () => {
+    backend({ ...CLIENT, account_status: 'suspended', status: 'revoked', template_status: 'revoked' });
+    const { unmount } = view('supervisor');
+    await screen.findByText('Test Sara');
+    expect(screen.getByRole('button', { name: 'Supprimer le client' })).toBeInTheDocument();
+    unmount();
+    backend({ ...CLIENT, first_name: 'deleted', last_name: 'deleted', status: 'deleted', account_status: 'suspended', template_id: null, template_status: null });
+    view('supervisor');
+    await screen.findByText('deleted deleted');
+    expect(screen.getByText('Supprimé')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Supprimer|Réactiver|Suspendre|Révoquer|Mettre à jour|secours/ })).not.toBeInTheDocument();
+  });
+
+  it('refus du backend : erreur affichee, aucune confirmation de succes', async () => {
+    const user = userEvent.setup();
+    backend(CLIENT, { 'DELETE /clients/c1': () => jsonResponse({ detail: { code: 'authorization_failed', message: 'x' } }, { status: 403 }) });
+    view('supervisor');
+    await user.click(await screen.findByRole('button', { name: 'Supprimer le client' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Supprimer' }));
+    expect(await screen.findAllByRole('alert')).not.toHaveLength(0);
+    expect(screen.queryByText('Client supprimé.')).not.toBeInTheDocument();
   });
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  getClient, listTransactions, reactivateAccount, revokeTemplate, suspendAccount, updateTemplate,
+  deleteClient, getClient, listTransactions, reactivateAccount, revokeTemplate, suspendAccount, updateTemplate,
 } from '../services/clientService.js';
 import { useSession } from '../context/SessionContext.jsx';
 import ErrorNotice from '../components/ErrorNotice.jsx';
@@ -27,7 +27,7 @@ export default function ClientDetails() {
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
   const [done, setDone] = useState('');
-  const [dialog, setDialog] = useState(null); // 'suspend' | 'reactivate' | 'revoke' | 'update'
+  const [dialog, setDialog] = useState(null); // 'suspend' | 'reactivate' | 'revoke' | 'update' | 'delete'
   const [busy, setBusy] = useState(false);
   const [face, setFace] = useState(null);
   const [fingerprint, setFingerprint] = useState(null);
@@ -116,7 +116,7 @@ export default function ClientDetails() {
         {manage && client.account_id && client.account_status === 'active' ? (
           <button type="button" className="danger" onClick={() => setDialog('suspend')}>Suspendre le compte</button>
         ) : null}
-        {manage && client.account_id && client.account_status === 'suspended' && client.status !== 'revoked' ? (
+        {manage && client.account_id && client.account_status === 'suspended' && client.status !== 'revoked' && client.status !== 'deleted' ? (
           <button type="button" onClick={() => setDialog('reactivate')}>Réactiver le compte</button>
         ) : null}
         {manage && templateActive && client.status === 'active' ? (
@@ -125,7 +125,10 @@ export default function ClientDetails() {
         {manage && templateActive ? (
           <button type="button" className="danger" onClick={() => setDialog('revoke')}>Révoquer les références biométriques</button>
         ) : null}
-        {canStartFallback(user.role) && client.account_id ? (
+        {manage && client.status !== 'deleted' ? (
+          <button type="button" className="danger" onClick={() => setDialog('delete')}>Supprimer le client</button>
+        ) : null}
+        {canStartFallback(user.role) && client.account_id && client.status !== 'deleted' ? (
           <button type="button" className="secondary" onClick={() => navigate('/secours', { state: { clientId: client.id } })}>Retrait de secours</button>
         ) : null}
       </div>
@@ -166,6 +169,15 @@ export default function ClientDetails() {
           onConfirm={() => perform('Références biométriques révoquées.', () => revokeTemplate(client.template_id))}>
           Les gabarits du client seront supprimés, le client sera révoqué et son compte suspendu.
           Cette opération est irréversible. Confirmer ?
+        </ConfirmDialog>
+      ) : null}
+      {dialog === 'delete' ? (
+        <ConfirmDialog title="Supprimer le client" confirmLabel="Supprimer" busy={busy}
+          onCancel={() => setDialog(null)}
+          onConfirm={() => perform('Client supprimé.', () => deleteClient(client.id))}>
+          Les gabarits biométriques, le lien pseudonyme et le secret TOTP seront supprimés et l'identité
+          civile sera anonymisée (nom, CNIE, téléphone, e-mail). Les entrées du journal d'audit sont
+          conservées, sans donnée personnelle. Cette opération est irréversible. Confirmer ?
         </ConfirmDialog>
       ) : null}
       {dialog === 'update' ? (
