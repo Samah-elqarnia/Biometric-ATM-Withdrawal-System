@@ -1,8 +1,10 @@
 # Projet biométrique multimodal
 
 Prototype académique de retrait d'espèces **simulé** par visage et
-empreinte digitale. Trois livraisons cohabitent : `biometrics/` (étudiant 1),
-`backend/` (étudiant 2) et `security/` (étudiant 3, confiance numérique).
+empreinte digitale. Quatre livraisons cohabitent : `biometrics/` (étudiant 1),
+`backend/` (étudiant 2), `security/` (étudiant 3, confiance numérique) et les
+interfaces et l'intégration (étudiant 4) : `frontend/` (portail agence et DAB simulé,
+React + Vite) et `deploy/` (signer du DAB, nginx TLS, Docker Compose).
 
 Voir [backend/README.md](backend/README.md) pour installer le backend,
 les migrations PostgreSQL et les tests. Contrat HTTP : [docs/api.md](docs/api.md).
@@ -20,8 +22,12 @@ seuils restent des démonstrateurs, sans contrôle de vivacité.
 ## Démarrage avec Docker Compose
 
 Démonstration locale **entièrement fictive** : clients, comptes, soldes et retraits sont
-inventés, la biométrie est **synthétique** (descripteurs de pixels, aucun modèle ni jeu de
-données téléchargé), les certificats sont des **certificats de test**. Ce n'est pas un
+inventés, la biométrie est **synthétique** (descripteurs de pixels, aucun modèle appris ; la
+pile ne télécharge aucun jeu de données), les certificats sont des **certificats de test**.
+`scripts/download_datasets.py` peut télécharger Olivetti et SOCOFing pour les expériences de
+l'étudiant 1 (hors pile Compose), et `biometrics/evaluation/results/metrics.json` contient
+encore, sous les clés `face` et `fingerprint`, d'anciens résultats Olivetti/SOCOFing à côté
+des résultats synthétiques (voir `biometrics/evaluation/results/README.md`). Ce n'est pas un
 déploiement de production et aucune conformité réglementaire n'est revendiquée.
 
 ### Prérequis
@@ -98,7 +104,7 @@ docker compose run --rm -e SEED_MODE=always migrate     # re-semer
 docker compose exec db psql -U atm -d atm -c 'select * from alembic_version'
 ```
 
-Note : en mode `first` (défaut), si le DAB `DEMO-ATM` existe déjà le seed est sauté ; un nouveau `SEED_STAFF_PASSWORD` n est donc pas appliqué aux comptes existants.
+Note : en mode `first` (défaut), si le DAB `DEMO-ATM` existe déjà le seed est sauté ; un nouveau `SEED_STAFF_PASSWORD` n'est donc pas appliqué aux comptes existants.
 
 Attention : `SEED_MODE=always` remet **tous** les comptes `DEMO-*` (y compris ceux créés par
 enrôlement) à 5000.00 DH avec un plafond de 2000.00 DH. Relancer le seed ne crée aucun doublon
