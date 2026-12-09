@@ -1,3 +1,4 @@
+import time
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -38,6 +39,24 @@ LOGIN_LIMITER = RateLimiter(
 )
 LOGIN_IP_LIMITER = RateLimiter(limit=login_max_attempts() * 4, window_seconds=login_window_seconds())
 TOTP_LIMITER = RateLimiter(limit=5, window_seconds=60)
+_TOTP_AUDIT_WINDOW_SECONDS = 60.0
+_TOTP_AUDIT_MAX_TRACKED = 1000
+_TOTP_AUDITED: dict[str, float] = {}
+
+
+def _should_audit_totp_throttle(session_id: str) -> bool:
+    """True at most once per session and window (bounded memory)."""
+    now = time.monotonic()
+    if len(_TOTP_AUDITED) >= _TOTP_AUDIT_MAX_TRACKED:
+        for key in [k for k, t in _TOTP_AUDITED.items() if now - t >= _TOTP_AUDIT_WINDOW_SECONDS]:
+            del _TOTP_AUDITED[key]
+        if len(_TOTP_AUDITED) >= _TOTP_AUDIT_MAX_TRACKED:
+            return False
+    last = _TOTP_AUDITED.get(session_id)
+    if last is not None and now - last < _TOTP_AUDIT_WINDOW_SECONDS:
+        return False
+    _TOTP_AUDITED[session_id] = now
+    return True
 
 
 def _session_valid(session: AuthSession) -> bool:
@@ -79,22 +98,18 @@ def login(
         raise http_error(exc) from exc
 
     user = db.scalar(select(User).where(User.username == username))
-    if not verify_credentials(user.password_hash if user else None, payload.password):
+    credentials_ok = verify_credentials(user.password_hash if user else None, payload.password)
+    if not credentials_ok or user is None or user.status != "active":
+        # B2: an inactive account with the RIGHT password gets exactly the same answer
+        # as a wrong password (same code, status, body), so the client cannot learn
+        # that the account exists. Only the server-side audit keeps the real cause.
         record(
             db, "staff_login_failed", subject_id=user.id if user else None,
-            detail=username[:60],
+            detail=username[:60] if not credentials_ok else "inactive",
         )
         db.commit()
         raise HTTPException(
             401, {"code": "authentication_failed", "message": "Invalid credentials"},
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    if user is None or user.status != "active":
-        record(db, "staff_login_failed", subject_id=user.id if user else None,
-               detail="inactive")
-        db.commit()
-        raise HTTPException(
-            401, {"code": "authentication_failed", "message": "Account is not active"},
             headers={"WWW-Authenticate": "Bearer"},
         )
     if needs_rehash(user.password_hash):
@@ -155,6 +170,22 @@ def totp_verify(
     try:
         TOTP_LIMITER.hit(f"session:{payload.session_id}")
     except SecurityError as exc:
+        # E3-9: journal the throttling (audit only; the 5/min limit and the 429
+        # answer are unchanged and the verification session is not blocked).
+        # At most one audit event per session and window, so a flood of requests
+        # cannot grow the audit chain without bound; a failing audit write never
+        # changes the 429 answer.
+        if _should_audit_totp_throttle(payload.session_id):
+            try:
+                known = db.get(AuthSession, payload.session_id)
+                record(
+                    db, "totp_rate_limited",
+                    subject_id=known.client_id if known else None,
+                    detail=payload.session_id[:60],
+                )
+                db.commit()
+            except Exception:  # noqa: BLE001 - never alter the 429 answer
+                db.rollback()
         raise http_error(exc) from exc
     session = db.get(AuthSession, payload.session_id)
     if session is None or session.atm_id != atm_id:
