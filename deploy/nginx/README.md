@@ -124,7 +124,7 @@ Rechargement d'une route React (`/agency/clients`, `/atm/resultat`) : `index.htm
 
 ## TLS et HSTS
 
-`gen-certs.sh` appelle `scripts/generate_test_certs.sh` (inchange) vers `deploy/nginx/certs/`
+`gen-certs.sh` appelle `scripts/generate_test_certs.sh` vers `deploy/nginx/certs/`
 (ignore par git), puis renomme le certificat `backend` (SAN `localhost`, `127.0.0.1`, `serverAuth`)
 en `server.crt/server.key`, supprime le certificat client DAB et la cle de l'AC. Le client doit
 faire approuver `certs/ca.crt` (`curl --cacert`). Les certificats ne sont jamais copies dans
