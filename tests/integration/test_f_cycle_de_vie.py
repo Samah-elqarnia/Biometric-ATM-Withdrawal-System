@@ -63,6 +63,30 @@ def test_f03_revocation_gabarits_effaces_et_refus(stack):
     assert again.status_code == 404
 
 
-def test_f04_suppression_de_client():
-    pytest.skip("NON EXECUTE : le backend n'expose aucune route de suppression de client ; "
-                "DELETE /templates/{id} revoque (couvert par test_f03)")
+def test_f04_suppression_de_client(stack):
+    c = stack.enroll()
+    sup = stack.token("supervisor1")
+    # Droits : ni l'agent ni l'auditeur ne suppriment.
+    assert stack.req("DELETE", f"/api/clients/{c.client_id}", stack.token("agent1")).status_code == 403
+    assert stack.req("DELETE", f"/api/clients/{c.client_id}", stack.token("auditor1")).status_code == 403
+    r = stack.req("DELETE", f"/api/clients/{c.client_id}", sup)
+    assert r.status_code == 200 and r.json() == {"status": "deleted"}
+    # Identite anonymisee, statut deleted ; la ligne reste pour l'integrite du journal.
+    detail = stack.client_detail(c)
+    assert detail["status"] == "deleted" and detail["template_id"] is None
+    assert "Integration" not in str(detail) and c.cnie not in str(detail)
+    cid = c.client_id
+    assert stack.sql(f"select count(*) from subject_links where client_id='{cid}'") == "0"
+    assert stack.sql(f"select count(*) from totp_secrets where client_id='{cid}'") == "0"
+    # Idempotent : meme reponse, un seul evenement client_deleted, sans donnee personnelle.
+    again = stack.req("DELETE", f"/api/clients/{c.client_id}", sup)
+    assert again.status_code == 200 and again.json() == {"status": "deleted"}
+    assert stack.sql(f"select count(*) from audit_events where event_type='client_deleted' "
+                     f"and subject_id='{cid}'") == "1"
+    assert stack.sql(f"select count(*) from audit_events where subject_id='{cid}' "
+                     f"and (detail ilike '%Integration%' or detail like '%ITEST-%')") == "0"
+    # Plus de defi, plus de reactivation.
+    assert stack.challenge(c, "100.00").status_code == 404
+    re_ = stack.req("POST", f"/api/accounts/{c.account_id}/reactivate", sup)
+    assert re_.status_code == 409
+    assert stack.req("DELETE", "/api/clients/inconnu", sup).status_code == 404
