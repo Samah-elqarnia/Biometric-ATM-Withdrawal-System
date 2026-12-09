@@ -167,7 +167,7 @@ Conformes (VÉRIFIÉ) :
 | E3-9 | `auth.py:99` | TOTP limité à 5 essais par minute et par session, sans blocage de la session ; le code 429 n'est pas journalisé. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ journalisation du 429 corrigée par l'étudiant 4 (d4ee80d), à valider par l'étudiant 3 ; limite 5/min et absence de blocage de session : laissé ouvert (décision de l'étudiant 3) |
 | E3-10 | `security/config.py:96-98`, `.env.example:15` | `SECURITY_HMAC_KEY` est exigée mais jamais utilisée. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G12, `fix(securite): document ATM canonical strings…`) |
 | E3-11 | `security/README.md:17`, rapport lignes 32 et 53 | La documentation présente la chaîne signée avec `\|` alors que le code utilise `\n`. Le montant doit être écrit avec 2 décimales dans `X-Transaction-Signature` : VÉRIFIÉ, `"300"` donne `422 integrity_failure`, alors que `"300.00"` donne 200. Ce n'est pas documenté. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G12, `fix(securite): document ATM canonical strings…`) |
-| E3-12 | `scripts/generate_test_certs.sh` | Pas de fichier `.p12` à importer dans un navigateur, et le CN `atm-demo-01` ne correspond à aucun `atm_devices.id`. VÉRIFIÉ sur une copie dans le scratchpad. | MINEUR | FACILE | JE PEUX CORRIGER MOI-MÊME dans `deploy/` (export `.p12`, sans modifier le script de l'étudiant 3) | ⏳ non livré : aucun `.p12` n'est généré, puisqu'aucun mTLS n'est implémenté (sans objet en l'état) |
+| E3-12 | `scripts/generate_test_certs.sh` | Pas de fichier `.p12` à importer dans un navigateur, et le CN `atm-demo-01` ne correspond à aucun `atm_devices.id`. VÉRIFIÉ sur une copie jetable. | MINEUR | FACILE | JE PEUX CORRIGER MOI-MÊME dans `deploy/` (export `.p12`, sans modifier le script de l'étudiant 3) | ⏳ non livré : aucun `.p12` n'est généré, puisqu'aucun mTLS n'est implémenté (sans objet en l'état) |
 | E3-13 | divers | Type d'événement `withdrawal_withdrawal` ; `actor_id` vide pour les événements du DAB ; messages « Unknown ATM device » et « Invalid ATM signature » distincts, ce qui permet d'énumérer les DAB. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G9, `fix(securite): 503 on missing keys…`) ; `actor_id` des événements du DAB ⏳ |
 | E3-14 | `security/tests/` | Les noms de fichiers diffèrent de §5.3 (`test_jwt.py` au lieu de `test_authentication.py`, etc.), mais l'écart est documenté dans le README. | MINEUR | — | Aucune action | ✅ aucune action requise |
 
@@ -352,7 +352,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
 - Lot : 3. Responsable : 3 (script d'origine).
 - Observé : « Permission non accordée » à l'exécution directe. `deploy/nginx/gen-certs.sh` l'appelle avec `bash`.
 - Sévérité : informative. Bloquant : non. Décision : renvoyer à l'étudiant 3 (`chmod +x`). Statut : contourné.
-- Mise à jour phase 2 : corrigé par l'étudiant 4 (6205a41, `chmod +x`), à valider par l'étudiant 3. Le commentaire de `deploy/nginx/gen-certs.sh` (« non exécutable ») est périmé. Statut actuel : corrigé.
+- Mise à jour phase 2 : corrigé par l'étudiant 4 (6205a41, `chmod +x`), à valider par l'étudiant 3. Le commentaire de `deploy/nginx/gen-certs.sh` a été mis à jour. Statut actuel : corrigé.
 
 ### P2-014 : `react-router` vulnérable dans les deux frontends (npm audit)
 - Lot : 7 (dépendance des lots 2a/2b). Responsable : 4 (frontend).
