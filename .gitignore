@@ -29,3 +29,14 @@ certs/
 *.pdf
 # sorties régénérables de scripts/run_experiments.py (E1-6)
 biometrics/evaluation/results_experiments/
+# fichiers générés et temporaires
+build/
+coverage/
+.ruff_cache/
+.mypy_cache/
+.DS_Store
+*.bak
+*.orig
+*.tmp
+*.swp
+secrets/
