@@ -159,6 +159,10 @@ describe('etape 1 : identite et consentement', () => {
     expect(cnie).not.toBeChecked();
     expect(screen.getByText(/Aucune conservation des images brutes/)).toBeInTheDocument();
     expect(screen.getByText(/prototype, données fictives/i)).toBeInTheDocument();
+    // Le texte ne doit pas promettre un effacement que le prototype ne fait pas.
+    expect(screen.getByText(/révocation de l'enrôlement efface vos gabarits/)).toBeInTheDocument();
+    expect(screen.getByText(/effacement de l'identité civile .* ne sont pas implémentés/)).toBeInTheDocument();
+    expect(screen.queryByText(/rectification et suppression de vos données/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /Continuer/ }));
     expect(screen.queryByText('ETAPE-2')).not.toBeInTheDocument();
     expect(screen.getAllByRole('alert').length).toBeGreaterThan(0);
