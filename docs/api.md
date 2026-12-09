@@ -135,6 +135,7 @@ et `X-ATM-Signature` vaut
 | `POST /accounts/{id}/suspend`, `/reactivate` | — | `{status}` | superviseur |
 | `PUT /templates/{id}` | multipart: `face_image,fingerprint_image` | `{status:"updated"}` | superviseur |
 | `DELETE /templates/{id}` | — | `{status:"revoked"}` ; gabarits effacés | superviseur |
+| `DELETE /clients/{id}` | — | `{status:"deleted"}` ; gabarits, lien pseudonyme et secret TOTP supprimés, identité anonymisée (ligne conservée, statut `deleted`), idempotent ; 404 `client_not_found` si inconnu | superviseur |
 | `GET /audit/events?limit=&offset=` | — | événements signés, ordre d'append | **auditeur** |
 | `GET /audit/integrity` | — | `{valid,checked,broken_event_id,reason}` ; 503 `security_misconfigured` sans `AUDIT_HMAC_KEY` | **auditeur** |
 | `GET /metrics` | — | évaluation synthétique hors production | admin, `ENABLE_EVALUATION_METRICS=1` |

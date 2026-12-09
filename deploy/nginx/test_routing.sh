@@ -183,7 +183,7 @@ eq "  /api/auth/me avec le jeton revoque" 401 "$(c -H "Authorization: Bearer $TO
 TOKEN2="$TOKEN"
 for spec in "POST /api/auth/logout" "GET /api/auth/me" "POST /api/auth/approval" "POST /api/enroll" "GET /api/clients" "GET /api/clients/abc" \
             "GET /api/clients/abc/transactions" "POST /api/accounts/abc/suspend" "POST /api/accounts/abc/reactivate" \
-            "PUT /api/templates/abc" "DELETE /api/templates/abc" "POST /api/withdrawals/alternative" \
+            "PUT /api/templates/abc" "DELETE /api/templates/abc" "DELETE /api/clients/abc" "POST /api/withdrawals/alternative" \
             "GET /api/audit/events" "GET /api/audit/integrity" "GET /api/metrics"; do
   set -- $spec
   code="$(c -X "$1" -H 'Content-Type: application/json' -d '{}' "$BASE$2")"

@@ -22,6 +22,7 @@ STAFF_ROUTES = [
     ("POST", "/accounts/unknown/reactivate", Permission.SUSPEND_ACCOUNT, 404),
     ("PUT", "/templates/unknown", Permission.MANAGE_TEMPLATES, 422),
     ("DELETE", "/templates/unknown", Permission.MANAGE_TEMPLATES, 404),
+    ("DELETE", "/clients/unknown", Permission.MANAGE_TEMPLATES, 404),
     ("POST", "/auth/approval", Permission.ISSUE_APPROVAL, 422),
     # Allowed agent still needs the supervisor's approval token: 401 from that guard.
     ("POST", "/withdrawals/alternative", Permission.EXECUTE_ALTERNATIVE, 401),
@@ -85,6 +86,7 @@ EXPECTED_PATHS = {
         ("POST", "/accounts/{account_id}/reactivate"): Permission.SUSPEND_ACCOUNT,
         ("PUT", "/templates/{template_id}"): Permission.MANAGE_TEMPLATES,
         ("DELETE", "/templates/{template_id}"): Permission.MANAGE_TEMPLATES,
+        ("DELETE", "/clients/{client_id}"): Permission.MANAGE_TEMPLATES,
         ("POST", "/auth/approval"): Permission.ISSUE_APPROVAL,
         ("POST", "/withdrawals/alternative"): Permission.EXECUTE_ALTERNATIVE,
         ("GET", "/metrics"): Permission.VIEW_METRICS,

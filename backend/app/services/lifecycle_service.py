@@ -1,8 +1,10 @@
+import hashlib
+
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from backend.app.models import Account, BiometricTemplate, Client, SubjectLink
+from backend.app.models import Account, BiometricTemplate, Client, SubjectLink, TotpSecret
 from backend.app.services.audit_service import record
 from backend.app.services.biometric_service import templates
 from backend.app.services.template_cipher import TemplateCipher
@@ -15,7 +17,7 @@ def account_status(
     if not account:
         raise HTTPException(404, "Account not found")
     client = db.get(Client, account.client_id)
-    if client.status == "revoked":
+    if client.status in ("revoked", "deleted"):
         raise HTTPException(409, "Revoked client cannot be reactivated")
     account.status = client.status = status
     if status == "active":
@@ -73,3 +75,41 @@ def revoke_template(db: Session, template_id: str, *, actor_id: str) -> None:
         detail=template.id,
     )
     db.commit()
+
+
+def delete_client(db: Session, client_id: str, *, actor_id: str) -> None:
+    """Delete a client: remove biometric data, anonymise the civil identity.
+
+    Templates, the pseudonym link and the TOTP secret are deleted. The ``clients``
+    row is kept (anonymised, status ``deleted``) so the foreign keys of accounts,
+    challenges and transactions, and the audit trail, stay intact. Everything
+    happens in one transaction; deleting an already deleted client changes nothing
+    and is not audited again.
+    """
+    client = db.get(Client, client_id)
+    if client is None:
+        raise HTTPException(404, "Client not found")
+    if client.status == "deleted":
+        return
+    try:
+        link = db.scalar(select(SubjectLink).where(SubjectLink.client_id == client.id))
+        if link is not None:
+            db.execute(delete(BiometricTemplate).where(
+                BiometricTemplate.subject_id == link.subject_id))
+            db.delete(link)
+        db.execute(delete(TotpSecret).where(TotpSecret.client_id == client.id))
+        account = db.scalar(select(Account).where(Account.client_id == client.id))
+        if account is not None:
+            account.status = "suspended"
+        client.first_name = client.last_name = "deleted"
+        # Unique and not derived from the real CNIE: a hash of the internal id only.
+        client.cnie = "deleted-" + hashlib.sha256(client.id.encode()).hexdigest()[:20]
+        client.phone = client.email = ""
+        client.status = "deleted"
+        client.failed_verifications = 0
+        client.last_failed_at = None
+        record(db, "client_deleted", actor_id=actor_id, subject_id=client.id)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise

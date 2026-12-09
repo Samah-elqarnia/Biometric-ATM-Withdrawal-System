@@ -6,6 +6,7 @@ from backend.app.database.connection import get_db
 from backend.app.models import Account, BiometricTemplate, Client, SubjectLink, Transaction
 from backend.app.schemas.client import ClientOut, TransactionOut
 from backend.app.security_boundary import Actor, require
+from backend.app.services.lifecycle_service import delete_client
 from security.authorization import Permission
 
 router = APIRouter()
@@ -81,3 +82,13 @@ def client_transactions(
         .order_by(Transaction.created_at.desc(), Transaction.id.desc())
         .offset(offset).limit(limit)
     ))
+
+
+@router.delete("/clients/{client_id}")
+def remove_client(
+    client_id: str, db: Session = Depends(get_db),
+    actor: Actor = Depends(require(Permission.MANAGE_TEMPLATES)),
+) -> dict:
+    """Delete a client (supervisor): same permission as revoking a template."""
+    delete_client(db, client_id, actor_id=actor.id)
+    return {"status": "deleted"}
