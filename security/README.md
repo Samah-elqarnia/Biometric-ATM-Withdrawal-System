@@ -219,8 +219,21 @@ d'impact (finalité, base légale, minimisation) :
   consécutifs sur une session, la session est bloquée (statut `blocked`) : 429 `fallback_required`
   avec `Retry-After`, le client est orienté vers l'agence pour la même durée que trois refus
   biométriques (`CLIENT_FAILED_WINDOW_SECONDS`), et `totp_session_locked` est journalisé. Les compteurs
-  d'échecs sont les événements `totp_failed` de la session (persistants). La limite de connexion du
-  personnel reste à 5 échecs par compte.
+  d'échecs sont les événements `totp_failed` de la session (persistants).
+- Connexion du personnel (R-105) : `LOGIN_MAX_ATTEMPTS` vaut **5** échecs par compte sur
+  `LOGIN_WINDOW_SECONDS` (300 s), avec une limite par adresse IP de 4 fois cette valeur ; au-delà, 429
+  `rate_limited` avec `Retry-After` et événement `staff_login_blocked`. Le DAB, lui, bloque à **3**
+  refus par client (`MAX_ATTEMPTS`, 900 s). Les deux seuils ne sont pas alignés : choix de conception,
+  non exigé par le sujet. Justification : au DAB, chaque échec est une tentative biométrique possible d'un
+  imposteur et un blocage du client oriente vers l'agence ; à la connexion, un échec est le plus souvent
+  une faute de frappe d'un agent connu, et un verrouillage de compte plus court ouvrirait un déni de service
+  contre le personnel. Le verrou de connexion est temporaire (fenêtre glissante fixe), pas définitif. Pour
+  l'aligner sur 3, il suffit de fixer `LOGIN_MAX_ATTEMPTS=3` (aucun changement de code).
+- Sémantique de `DELETE /templates/{id}` (superviseur) : l'appel **révoque** le client, suspend son compte
+  et vide les octets des gabarits (`b""` et nonces à `NULL`, statut `revoked`) ; la ligne du gabarit et celle du
+  client restent (pseudonyme et identité civile conservés, journal `template_revoked`). Ce n'est pas une
+  suppression. La suppression complète d'un client (identité civile anonymisée, lien pseudonyme et secret
+  TOTP supprimés) passe uniquement par `DELETE /clients/{id}`.
 - Suppression d'un client (`DELETE /clients/{id}`, superviseur) : gabarits, lien pseudonyme et secret
   TOTP supprimés, identité civile anonymisée, ligne `clients` conservée (statut `deleted`) pour les clés
   étrangères et le journal d'audit, qui reste sans donnée personnelle. Pas d'effacement des
