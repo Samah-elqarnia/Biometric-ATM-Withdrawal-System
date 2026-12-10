@@ -184,7 +184,7 @@ TOKEN2="$TOKEN"
 for spec in "POST /api/auth/logout" "GET /api/auth/me" "POST /api/auth/approval" "POST /api/enroll" "GET /api/clients" "GET /api/clients/abc" \
             "GET /api/clients/abc/transactions" "POST /api/accounts/abc/suspend" "POST /api/accounts/abc/reactivate" \
             "PUT /api/templates/abc" "DELETE /api/templates/abc" "DELETE /api/clients/abc" "POST /api/withdrawals/alternative" \
-            "GET /api/audit/events" "GET /api/audit/integrity" "GET /api/metrics"; do
+            "GET /api/audit/events" "GET /api/audit/integrity" "GET /api/metrics" "GET /api/admin/status"; do
   set -- $spec
   code="$(c -X "$1" -H 'Content-Type: application/json' -d '{}' "$BASE$2")"
   if [ "$code" = 401 ] && [ "$(jget "$TMP/b" "d['detail']['code']" 2>/dev/null)" = authentication_failed ] && grep -aqi '^www-authenticate:' "$TMP/h"; then
@@ -237,6 +237,7 @@ eq "GET /api/atm/auth/challenge : 405" 405 "$(c "$BASE/api/atm/auth/challenge")"
 has "  Allow: POST" "^allow: POST" "$TMP/h"
 eq "  code JSON" method_not_allowed "$(jget "$TMP/b" "d['detail']['code']")"
 eq "GET /api/atm/clients : 404" 404 "$(c "$BASE/api/atm/clients")"
+eq "GET /api/atm/admin/status : 404 (jamais relaye cote DAB)" 404 "$(c "$BASE/api/atm/admin/status")"
 eq "POST /api/atm/clients : 404" 404 "$(c -X POST "$BASE/api/atm/clients")"
 eq "POST /api/atm/auth/challenge/ (barre finale) : 404" 404 "$(c -X POST "$BASE/api/atm/auth/challenge/")"
 eq "POST /api/atm/auth/login (route personnel) : 404" 404 "$(c -X POST -d '{}' "$BASE/api/atm/auth/login")"

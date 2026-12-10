@@ -1201,6 +1201,32 @@
           }
         ]
       }
+    },
+    "/admin/status": {
+      "get": {
+        "summary": "Admin Status",
+        "description": "Read-only technical status: no secret, no personal data, no identifier.",
+        "operationId": "admin_status_admin_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Admin Status Admin Status Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
     }
   },
   "components": {

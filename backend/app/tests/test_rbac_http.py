@@ -27,6 +27,7 @@ STAFF_ROUTES = [
     # Allowed agent still needs the supervisor's approval token: 401 from that guard.
     ("POST", "/withdrawals/alternative", Permission.EXECUTE_ALTERNATIVE, 401),
     ("GET", "/metrics", Permission.VIEW_METRICS, 200),
+    ("GET", "/admin/status", Permission.VIEW_CONFIG, 200),
     ("GET", "/audit/events", Permission.VIEW_AUDIT, 200),
     ("GET", "/audit/integrity", Permission.VIEW_AUDIT, 200),
 ]
@@ -90,6 +91,7 @@ EXPECTED_PATHS = {
         ("POST", "/auth/approval"): Permission.ISSUE_APPROVAL,
         ("POST", "/withdrawals/alternative"): Permission.EXECUTE_ALTERNATIVE,
         ("GET", "/metrics"): Permission.VIEW_METRICS,
+        ("GET", "/admin/status"): Permission.VIEW_CONFIG,
         ("GET", "/audit/events"): Permission.VIEW_AUDIT,
         ("GET", "/audit/integrity"): Permission.VIEW_AUDIT,
 }

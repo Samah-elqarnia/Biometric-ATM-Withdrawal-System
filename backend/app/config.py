@@ -91,3 +91,8 @@ def demo_initial_balance() -> Decimal:
             "DEMO_INITIAL_BALANCE must be a decimal >= 0 with at most 2 decimals"
         )
     return value.quantize(Decimal("0.01")) + Decimal("0")  # "-0" -> "0.00"
+
+
+def enable_identification() -> bool:
+    """Feature flag (read-only here): 1:N identification; off unless explicitly enabled."""
+    return os.getenv("ENABLE_IDENTIFICATION", "").strip().lower() in {"1", "true", "yes", "on"}
