@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from backend.app.models import AuthChallenge
 from biometrics.evaluation.experiments import generate_capture
@@ -64,6 +65,9 @@ def test_three_failed_attempts_and_expiration(context, enrolled):
 
 
 def test_totp_required_blocks_authorize_until_second_factor(context, enrolled, sign):
+    # E2-10: the daily limit is checked when the challenge is created.
+    enrolled["account"].daily_limit = Decimal("2000.00")
+    context["db"].commit()
     issued = challenge(context, enrolled, "1000.00")
     result = verify(context, enrolled, issued)
     assert result.json()["totp_required"] is True

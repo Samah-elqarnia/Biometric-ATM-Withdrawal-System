@@ -20,6 +20,9 @@ class AlternativeIn(BaseModel):
     amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
     idempotency_key: str = Field(min_length=8, max_length=100)
     cnie_checked: bool
+    # P2-003: free-text reason, optional and journaled with the operation. It is
+    # NOT part of the approval digest: the approval binds the money fields only.
+    motif: str | None = Field(None, max_length=200)
 
 
 class WithdrawalOut(BaseModel):

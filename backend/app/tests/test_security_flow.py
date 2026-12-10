@@ -374,6 +374,13 @@ def test_supervisor_approval_is_bound_to_one_operation(secure):
     accepted = http.post("/withdrawals/alternative", json=payload, headers=headers)
     assert accepted.status_code == 200, accepted.text
 
+    # E3-6: the same approval is single use, even for the same operation.
+    replay = http.post("/withdrawals/alternative", json=payload, headers=headers)
+    assert replay.status_code == 403
+    assert replay.json()["detail"]["code"] == "approval_reused"
+
     other = {**payload, "amount": "150.00", "idempotency_key": "e2e-fallback-key-2"}
     reused = http.post("/withdrawals/alternative", json=other, headers=headers)
     assert reused.status_code == 403
+    # P2-004: bound to another operation has its own code (not authorization_failed).
+    assert reused.json()["detail"]["code"] == "approval_mismatch"

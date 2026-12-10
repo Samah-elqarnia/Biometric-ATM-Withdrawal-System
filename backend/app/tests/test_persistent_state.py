@@ -228,7 +228,7 @@ def test_migration_0005_upgrade_and_downgrade(tmp_path, monkeypatch):
         "key_hash", "count", "window_start", "expires_at"}
     assert any(i["column_names"] == ["expires_at"] for i in inspector.get_indexes("used_nonces"))
     with engine.begin() as conn:
-        assert conn.execute(text("select version_num from alembic_version")).scalar() == "0005_persistent_state"
+        assert conn.execute(text("select version_num from alembic_version")).scalar() == "0006_approval_and_model_fixes"
 
     # The ORM stores work on the migrated schema, including the unique constraint.
     factory = sessionmaker(bind=engine, expire_on_commit=False)

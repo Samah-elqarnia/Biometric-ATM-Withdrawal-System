@@ -59,6 +59,7 @@ MTLS_DIR="${MTLS_DIR:-$HERE/certs-client}"
 IC="${INTERNAL_CERTS:-$ROOT/deploy/internal-certs}"
 [ -r "$IC/ca.crt" ] && [ -r "$IC/backend/server.key" ] && [ -r "$IC/atm-signer/server.key" ] || { echo "certificats internes absents : lancer deploy/gen-internal-certs.sh" >&2; exit 2; }
 ICA=(-v "$IC/ca.crt:/etc/nginx/internal-ca.crt:ro")
+ICC=(-v "$IC/nginx:/etc/nginx/internal-client:ro")   # mTLS interne : certificat client de nginx
 MBASE="https://localhost:$MTLS_PORT"
 [ -r "$CERTS/client-ca.crt" ] && [ -r "$MTLS_DIR/client.crt" ] || { echo "certificats mTLS absents : lancer deploy/nginx/gen-certs.sh (ou gen-mtls-certs.sh)" >&2; exit 2; }
 
@@ -84,7 +85,7 @@ JS
 docker run -d --name lot3-tlsfront --network lot3-net-real --network-alias backend --network-alias atm-signer \
   --add-host "hostgw:$GW" -v "$TMP/tlsfront.js:/tlsfront.js:ro" -v "$IC:/pki:ro" node:22-alpine node /tlsfront.js >/dev/null || exit 2
 docker run -d --name lot3-nginx --network lot3-net-real \
-  -e PUBLIC_HTTPS_PORT=$HTTPS_PORT -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" \
+  -e PUBLIC_HTTPS_PORT=$HTTPS_PORT -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" "${ICC[@]}" \
   -p $HTTP_PORT:80 -p $HTTPS_PORT:443 -p $MTLS_PORT:8443 "$IMAGE" >/dev/null || exit 2
 
 cat > "$TMP/echo.js" <<'JS'
@@ -114,9 +115,9 @@ JS
 docker run -d --name lot3-echo --network lot3-net --network-alias backend --network-alias atm-signer \
   -v "$TMP/echo.js:/echo.js:ro" -v "$IC:/pki:ro" node:22-alpine node /echo.js >/dev/null || exit 2
 docker run -d --name lot3-nginx-echo --network lot3-net -e PUBLIC_HTTPS_PORT=$EHTTPS \
-  -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" -p $EHTTP:80 -p $EHTTPS:443 "$IMAGE" >/dev/null || exit 2
+  -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" "${ICC[@]}" -p $EHTTP:80 -p $EHTTPS:443 "$IMAGE" >/dev/null || exit 2
 docker run -d --name lot3-nginx-host --network lot3-net -e PUBLIC_HTTPS_PORT=$HTTPS_PORT -e PUBLIC_HOST=example.test \
-  -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" -p 9081:80 "$IMAGE" >/dev/null || exit 2
+  -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" "${ICC[@]}" -p 9081:80 "$IMAGE" >/dev/null || exit 2
 for i in $(seq 1 30); do
   [ "$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "$BASE/healthz")" = 200 ] &&
   [ "$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "$EBASE/healthz")" = 200 ] && break
@@ -214,7 +215,7 @@ TOKEN2="$TOKEN"
 for spec in "POST /api/auth/logout" "GET /api/auth/me" "POST /api/auth/approval" "POST /api/enroll" "GET /api/clients" "GET /api/clients/abc" \
             "GET /api/clients/abc/transactions" "POST /api/accounts/abc/suspend" "POST /api/accounts/abc/reactivate" \
             "PUT /api/templates/abc" "DELETE /api/templates/abc" "DELETE /api/clients/abc" "POST /api/withdrawals/alternative" \
-            "GET /api/audit/events" "GET /api/audit/integrity" "GET /api/metrics" "GET /api/admin/status"; do
+            "GET /api/audit/events" "GET /api/audit/integrity" "GET /api/metrics" "GET /api/metrics/real" "GET /api/admin/status"; do
   set -- $spec
   code="$(c -X "$1" -H 'Content-Type: application/json' -d '{}' "$BASE$2")"
   if [ "$code" = 401 ] && [ "$(jget "$TMP/b" "d['detail']['code']" 2>/dev/null)" = authentication_failed ] && grep -aqi '^www-authenticate:' "$TMP/h"; then
@@ -277,8 +278,8 @@ eq "POST /api/atm/identify : 404 (identification 1:N jamais relayee cote DAB)" 4
 eq "POST /api/atm/clients : 404" 404 "$(c -X POST "$BASE/api/atm/clients")"
 eq "POST /api/atm/auth/challenge/ (barre finale) : 404" 404 "$(c -X POST "$BASE/api/atm/auth/challenge/")"
 eq "POST /api/atm/auth/login (route personnel) : 404" 404 "$(c -X POST -d '{}' "$BASE/api/atm/auth/login")"
-eq "POST /api/atm/auth/challenge?x=1 : refuse 400 (query jamais transmise)" 400 "$(c -X POST -H 'Content-Type: application/json' -d "{\"identifier\":\"$CLIENT_ID\",\"amount\":\"10.00\"}" "$BASE/api/atm/auth/challenge?x=1")"
-eq "  code JSON" bad_request "$(jget "$TMP/b" "d['detail']['code']")"
+eq "POST /api/atm/auth/challenge?x=1 : query signee et transmise (200)" 200 "$(c -X POST -H 'Content-Type: application/json' -d "{\"identifier\":\"$CLIENT_ID\",\"amount\":\"10.00\"}" "$BASE/api/atm/auth/challenge?x=1")"
+has "  corps du signer (challenge_id)" '"challenge_id"' "$TMP/b"
 # En-tetes X-ATM-* forges : sans effet (le signer ecrase ; nginx supprime avant)
 code="$(c -X POST -H 'Content-Type: application/json' -H 'X-ATM-ID: forge' -H 'X-ATM-Timestamp: 1' -H 'X-ATM-Nonce: forge' -H 'X-ATM-Signature: deadbeef' -H 'X-Transaction-Signature: deadbeef' -d "{\"identifier\":\"$CLIENT_ID\",\"amount\":\"10.00\"}" "$BASE/api/atm/auth/challenge")"
 eq "X-ATM-* forges sur /api/atm : sans effet (le defi reussit avec l'identite du signer)" 200 "$code"
@@ -348,7 +349,7 @@ for p in /agency/ /atm/ /healthz /api/clients /api/auth/login /api/auth/challeng
   m "${CC[@]}" "$MBASE$p"; eq "certificat valide, GET $p (hors liste blanche DAB) : 404" 404 "$mcode"
 done
 m "${CC[@]}" -X POST -d '{}' "$MBASE/api/auth/login"; eq "certificat valide, POST /api/auth/login (personnel) : 404" 404 "$mcode"
-m "${CC[@]}" "${CHJ[@]}" "$MBASE/api/atm/auth/challenge?x=1"; eq "certificat valide, query string : 400 (jamais transmise)" 400 "$mcode"
+m "${CC[@]}" "${CHJ[@]}" "$MBASE/api/atm/auth/challenge?x=1"; eq "certificat valide, query string signee et transmise : 200" 200 "$mcode"
 m "${CC[@]}" --tlsv1.1 --tls-max 1.1 "$MBASE/api/atm/clients"
 if [ "$mrc" -ne 0 ]; then ok "TLS 1.1 refuse sur le listener mTLS (curl $mrc)"; else bad "TLS 1.1 accepte sur le listener mTLS"; fi
 eq "listener 443 inchange : GET /atm/ sans certificat client" 200 "$(c "$BASE/atm/")"

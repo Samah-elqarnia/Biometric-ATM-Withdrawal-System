@@ -2,7 +2,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
+
+from backend.app.schemas.client import utc_timestamp
 
 
 class LoginIn(BaseModel):
@@ -28,6 +30,10 @@ class MeOut(BaseModel):
     username: str
     role: str = Field(description="Staff role: agent, supervisor, auditor or admin")
     expires_at: datetime = Field(description="Expiry of the presented token (ISO 8601, UTC)")
+
+    @field_serializer("expires_at")
+    def _dates(self, value: datetime) -> str:
+        return utc_timestamp(value)
 
 
 class TotpVerifyIn(BaseModel):
@@ -65,3 +71,7 @@ class AuditEventOut(BaseModel):
     detail: str
     created_at: datetime
     hmac: str | None
+
+    @field_serializer("created_at")
+    def _dates(self, value: datetime) -> str:
+        return utc_timestamp(value)

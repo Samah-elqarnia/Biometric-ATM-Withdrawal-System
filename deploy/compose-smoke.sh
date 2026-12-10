@@ -261,36 +261,37 @@ eq "backend -> atm-signer sans la CA interne : certificat refuse" cert-refused "
 eq "signer -> https://backend:8000 avec la CA interne : certificat verifie" "tls-ok" "$(dc exec -T atm-signer node -e "const fs=require('fs');const s=require('tls').connect({host:'backend',port:8000,servername:'backend',ca:fs.readFileSync('/tls/ca.crt')},()=>{console.log(s.authorized?'tls-ok':'cert-refused');process.exit(0)});s.on('error',()=>{console.log('cert-refused');process.exit(0)})" 2>/dev/null)"
 eq "signer -> backend sans la CA interne : certificat refuse" cert-refused "$(dc exec -T atm-signer node -e "const s=require('tls').connect({host:'backend',port:8000,servername:'backend'},()=>{console.log('tls-ok');process.exit(0)});s.on('error',()=>{console.log('cert-refused');process.exit(0)})" 2>/dev/null)"
 eq "signer -> backend avec un mauvais nom (SAN) : refuse" cert-refused "$(dc exec -T atm-signer node -e "const fs=require('fs');const s=require('tls').connect({host:'backend',port:8000,servername:'atm-signer',ca:fs.readFileSync('/tls/ca.crt')},()=>{console.log('tls-ok');process.exit(0)});s.on('error',()=>{console.log('cert-refused');process.exit(0)})" 2>/dev/null)"
-# Client TLS du conteneur nginx (busybox wget + ssl_client) : il VERIFIE le certificat ; l'AC interne
-# se donne par SSL_CERT_FILE (le meme fichier que celui de proxy_ssl_trusted_certificate).
-# nx_wget AVEC_CA URL [options wget] : affiche la sortie puis RC=<code> (RC=exec si docker exec echoue).
-nx_wget() {
-  local ca="$1" url="$2"; shift 2
-  local envv=(); [ "$ca" = ca ] && envv=(SSL_CERT_FILE=/etc/nginx/internal-ca.crt)
-  dc exec -T nginx env "${envv[@]}" sh -c 'o=$(wget -T 3 -O /dev/null "$@" 2>&1); r=$?; echo "$o"; echo "RC=$r"' _ "$url" "$@" 2>/dev/null \
-    || echo "RC=exec"
+# Client TLS du conteneur nginx (curl, installe pour la sonde) : il VERIFIE le certificat de
+# l'amont (AC interne) et presente SON certificat client (/etc/nginx/internal-client, mTLS).
+# nx_curl MODE URL [options curl] : code HTTP vu par curl (curl imprime 'HTTP 000' en cas d'echec).
+#   cert = AC interne + certificat client (cas normal) ; noclient = AC seule ; none = sans AC.
+nx_curl() {
+  local mode="$1" url="$2"; shift 2
+  local tls=() caopts=(--cacert /etc/nginx/internal-ca.crt)
+  [ "$mode" = cert ] && tls=(--cert /etc/nginx/internal-client/client.crt --key /etc/nginx/internal-client/client.key)
+  [ "$mode" = none ] && caopts=()
+  dc exec -T nginx curl -sS -o /dev/null -w 'HTTP %{http_code}' "${caopts[@]}" "${tls[@]}" "$@" "$url" 2>&1 \
+    || echo " (echec curl)"
 }
-rc_of() { sed -n 's/^RC=//p' <<<"$1" | tail -1; }
-# Refus en clair : RC non nul ET signature d'echec connue ET aucune ligne de statut HTTP.
-PLAIN_SIG='error getting response|Resource temporarily unavailable|Invalid argument|Connection reset|Connection refused|bad header|Empty reply'
-plain_refused() {
-  local out="$1" rc; rc="$(rc_of "$out")"
-  if [ -n "$rc" ] && [ "$rc" != 0 ] && [ "$rc" != exec ] && grep -qE "$PLAIN_SIG" <<<"$out" && ! grep -qE 'HTTP/1\.[01] [0-9]{3}|saved' <<<"$out"; then echo refused; else echo "not-refused(rc=$rc)"; fi
-}
-# Temoins positifs : le MEME client, sur HTTPS avec l'AC interne, joint les memes services.
-out="$(nx_wget ca https://backend:8000/openapi.json)"
-eq "temoin : nginx -> https://backend:8000 avec l'AC interne (wget, memes conteneur et client)" 0 "$(rc_of "$out")"
-out="$(nx_wget ca https://atm-signer:8080/auth/challenge --post-data='{}')"
-eq "temoin : nginx -> https://atm-signer:8080 avec l'AC interne : TLS etabli, reponse applicative 415" yes "$(grep -q 'HTTP/1.1 415' <<<"$out" && echo yes || echo no)"
-out="$(nx_wget ca http://atm-signer:8080/auth/challenge --post-data='{}')"
-eq "nginx -> atm-signer en HTTP clair : refuse (echec connu, aucune reponse HTTP)" refused "$(plain_refused "$out")"
-out="$(nx_wget ca http://backend:8000/openapi.json)"
-eq "nginx -> backend en HTTP clair : refuse (echec connu, aucune reponse HTTP)" refused "$(plain_refused "$out")"
-out="$(nx_wget none https://backend:8000/openapi.json)"
-eq "nginx -> backend HTTPS SANS l'AC interne : certificat refuse" yes "$([ "$(rc_of "$out")" != 0 ] && grep -q 'certificate verify failed' <<<"$out" && echo yes || echo no)"
+http_code() { grep -oE 'HTTP [0-9]{3}' <<<"$1" | tail -1; }
+# Temoins positifs : le MEME client, sur HTTPS avec l'AC et son certificat client.
+out="$(nx_curl cert https://backend:8000/openapi.json)"
+eq "temoin : nginx -> https://backend:8000 (AC interne + certificat client)" "HTTP 200" "$(http_code "$out")"
+out="$(nx_curl cert -H 'Content-Type: text/plain' --data '' https://atm-signer:8080/auth/challenge)"
+eq "temoin : nginx -> https://atm-signer:8080 (AC + certificat client) : 415 applicatif" "HTTP 415" "$(http_code "$out")"
+out="$(nx_curl cert http://atm-signer:8080/auth/challenge)"
+eq "nginx -> atm-signer en HTTP clair : refuse (aucune reponse HTTP)" "HTTP 000" "$(http_code "$out")"
+out="$(nx_curl cert http://backend:8000/openapi.json)"
+eq "nginx -> backend en HTTP clair : refuse (aucune reponse HTTP)" "HTTP 000" "$(http_code "$out")"
+out="$(nx_curl noclient https://backend:8000/openapi.json)"
+eq "backend : certificat client OBLIGATOIRE (sans lui, poignee de main refusee)" "HTTP 000" "$(http_code "$out")"
+out="$(nx_curl noclient https://atm-signer:8080/auth/challenge)"
+eq "signer : certificat client OBLIGATOIRE (sans lui, poignee de main refusee)" "HTTP 000" "$(http_code "$out")"
+out="$(nx_curl none https://backend:8000/openapi.json)"
+eq "nginx -> backend HTTPS SANS l'AC interne : certificat refuse" "HTTP 000" "$(http_code "$out")"
 BIP="$(docker inspect -f '{{(index .NetworkSettings.Networks "atmdemo_internal").IPAddress}}' "$(dc ps -q backend)")"
-out="$(nx_wget ca "https://$BIP:8000/openapi.json")"
-eq "nginx -> backend par son IP (hors SAN), avec l'AC : nom refuse" yes "$([ "$(rc_of "$out")" != 0 ] && grep -q 'certificate verify failed' <<<"$out" && echo yes || echo no)"
+out="$(nx_curl cert "https://$BIP:8000/openapi.json")"
+eq "nginx -> backend par son IP (hors SAN), avec l'AC : nom refuse" "HTTP 000" "$(http_code "$out")"
 
 # Comportement du module proxy de nginx (proxy_ssl_verify on) : nginx jetables, MEME
 # conf/upstream-tls.conf que la production, sur le reseau internal, devant le vrai backend.
@@ -330,7 +331,7 @@ eq "nginx jetable, AC interne + nom backend : le proxy TLS fonctionne (temoin)" 
 eq "nginx jetable, AC INCONNUE : proxy_ssl_verify refuse l'amont (502)" "HTTP/1.1 502" "$(neg_nginx badca "$TMP/wrong-ca.crt" backend)"
 eq "nginx jetable, mauvais nom (proxy_ssl_name atm-signer vers backend) : refuse (502)" "HTTP/1.1 502" "$(neg_nginx badname "$ICA/ca.crt" atm-signer)"
 eq "nginx : proxy_ssl_verify on actif" yes "$([ "$(dc exec -T nginx nginx -T 2>/dev/null | grep -c '^proxy_ssl_verify on;')" -ge 1 ] && echo yes || echo no)"
-eq "cles internes sur l'hote : mode 600" "600 600 600" "$(stat -c '%a' "$ICA"/db/server.key "$ICA"/backend/server.key "$ICA"/atm-signer/server.key | tr '\n' ' ' | sed 's/ $//')"
+eq "cles internes sur l'hote : mode 600" "600 600 600 600 600 600" "$(stat -c '%a' "$ICA"/db/server.key "$ICA"/backend/server.key "$ICA"/atm-signer/server.key "$ICA"/nginx/client.key "$ICA"/backend/client.key "$ICA"/atm-signer/client.key | tr '\n' ' ' | sed 's/ $//')"
 eq "cle de l'AC interne : absente du depot" yes "$([ ! -e "$ICA/ca.key" ] && echo yes || echo no)"
 
 echo
