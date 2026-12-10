@@ -146,6 +146,10 @@ navigateur ni commité.
 python -m pytest -q security/tests
 ```
 
+Chiffres actuels : `security/tests` 75 réussis ; avec `backend/app/tests` (206 réussis, 2
+ignorés sans PostgreSQL) et `biometrics/tests` (36), l'ensemble donne 317 réussis, 2 ignorés. Le
+signer (`deploy/atm-signer`, `npm test`) compte 13 tests.
+
 Correspondance avec les fichiers demandés par la répartition du travail :
 
 | Demandé | Livré |
@@ -230,8 +234,12 @@ d'impact (finalité, base légale, minimisation) :
   porte l'en-tête `Retry-After` (secondes).
 - Derrière nginx (ou tout proxy), lancer uvicorn avec
   `--proxy-headers --forwarded-allow-ips=<IP du proxy>` pour que `request.client.host`
-  soit l'IP réelle du poste ; sinon toute l'agence partage l'IP du proxy pour le
-  limiteur par IP. Ne jamais mettre `--forwarded-allow-ips='*'` : `X-Forwarded-For`
+  soit l'IP vue par nginx ; sinon toute l'agence partage l'IP du proxy pour le
+  limiteur par IP. **Limite constatée en Docker Compose** : cette IP est celle de la passerelle du
+  réseau Docker `edge` (proxy userland), pas celle du poste, et pour les quatre routes DAB le
+  backend voit l'adresse du signer (qui ne propage pas l'IP du client) : les limiteurs par IP
+  regroupent donc les postes. Les compteurs par compte, par défi, par session et par client
+  restent la référence. Ne jamais mettre `--forwarded-allow-ips='*'` : `X-Forwarded-For`
   est falsifiable par le client. Le code ne lit pas cet en-tête lui-même.
 - TLS est terminé par nginx (`deploy/nginx/`). Un listener distinct (8443 dans le conteneur,
   publié sur `127.0.0.1` seulement) exige un certificat client (mTLS) et ne relaie que les quatre
@@ -248,6 +256,10 @@ d'impact (finalité, base légale, minimisation) :
   de nginx (redirection) reste en HTTP. `scripts/generate_test_certs.sh` produit des
   certificats de démonstration locaux ; le certificat client qu'il génère n'est
   utilisé nulle part (celui du mTLS vient de `gen-mtls-certs.sh`).
+- Biométrie **synthétique** (aucun modèle appris, aucune donnée réelle, FAR = FRR = EER = 0 sur
+  données synthétiques) ; PKI de **test** seulement (pas de révocation ni de rotation) ; pas de mTLS
+  interne ; la chaîne de requête du DAB n'est pas signée (refusée en amont). Les points biométriques
+  R-036, R-037, R-039, R-040, R-057, S-014 et S-050 restent ouverts (voir `AUDIT.md`).
 - Les seuils biometrics restent des valeurs de démonstration : la sécurité
   applicative ne compense pas un détecteur non réel (voir
   `docs/security_handoff.md`).

@@ -113,7 +113,8 @@ variables d'environnement (pas de `env_file`).
 
 ### Migrations et données fictives
 
-Le service `migrate` applique les migrations Alembic 0001 à 0004 à chaque `docker compose up`
+Le service `migrate` applique les migrations Alembic 0001 à 0005 (la 0005 rend persistants les nonces
+du DAB et les compteurs de limitation) à chaque `docker compose up`
 (idempotent) puis, **au premier démarrage seulement**, exécute `backend/seed.py` (DAB
 fictif et comptes du personnel). Pour relancer à la main :
 
@@ -133,25 +134,25 @@ modifié). Les migrations utilisent Alembic, jamais `create_all`.
 ### Tests
 
 ```bash
-# Tests unitaires des étudiants (hors Docker)
+# Tests unitaires des étudiants (hors Docker) : 317 réussis, 2 ignorés (PostgreSQL absent)
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider security/tests backend/app/tests biometrics/tests
 # Frontends et signer
-(cd frontend/agency-portal && npm ci && npm test)
-(cd frontend/atm-interface && npm ci && npm test)
-(cd deploy/atm-signer && npm test)
+(cd frontend/agency-portal && npm ci && npm test)   # 163 tests
+(cd frontend/atm-interface && npm ci && npm test)   # 224 tests
+(cd deploy/atm-signer && npm test)                  # 13 tests
 # Fumée de la pile Compose (pile démarrée) : HTTPS, parcours complet, refus, 429, secours,
-# audit, isolation réseau, X-Forwarded-For forgé ; code de retour non nul au premier échec
+# audit, isolation réseau, X-Forwarded-For forgé ; code de retour non nul au premier échec (102 contrôles)
 deploy/compose-smoke.sh
 # Routage nginx seul (démarre ses propres conteneurs lot3-*, ports 8081/8443/9080/9081/9443/9444 : arrêter la
 # pile Compose avant ; backend/signer de l'hôte sur 8000/8080 derrière un relais TLS jetable ;
-# voir deploy/nginx/README.md pour les variables requises)
+# voir deploy/nginx/README.md pour les variables requises ; 292 contrôles)
 deploy/nginx/test_routing.sh
 ```
 
 ### Tests de bout en bout (e2e)
 
 Projet Playwright (Chromium headless) dans `e2e/`, hors CI par défaut. Il pilote le portail agence et
-le DAB sur la **pile Compose réelle** (HTTPS) pour 6 scénarios : connexion agent, création de client
+le DAB sur la **pile Compose réelle** (HTTPS) pour 8 tests : connexion agent, création de client
 avec consentement, enrôlement visage + empreinte, retrait DAB réussi, échec biométrique puis
 « Rendez-vous à l'agence » (et secours avec approbation du superviseur), révocation / suppression par
 le superviseur. Données fictives, captures synthétiques (`deploy/make-demo-fixtures.py`).
@@ -214,7 +215,16 @@ une seule fois au démarrage.
   quatre capacités (CHOWN, SETUID, SETGID, DAC_READ_SEARCH).
 - Derrière Docker, l'adresse cliente vue par nginx est celle de la passerelle du réseau `edge`
   (par exemple 172.28.11.1) : les limiteurs par IP regroupent donc tous les postes de l'hôte.
-- Non vérifié : navigateur réel, Windows, macOS, exécution de longue durée.
+- Limites déclarées : biométrie **synthétique** (aucun modèle appris, aucune donnée réelle) ; PKI de
+  **test** seulement (pas de révocation, pas de rotation, pas de PKI de production) ; pas de mTLS
+  interne ; la chaîne de requête du DAB n'est pas signée ; l'IP cliente vue par le backend est celle de la
+  passerelle Docker (et celle du signer pour les routes DAB). Les points biométriques R-036, R-037,
+  R-039, R-040, R-057, S-014 et S-050 restent ouverts (voir `AUDIT.md`).
+- Ajouts de la branche `feature/exigences-completes` : `GET /admin/status` (rôle `admin`, R-095),
+  signature du corps du DAB par `X-ATM-Signature` (E3-5), nonces et limiteurs persistants (migration
+  `0005`), `POST /identify` (désactivée par défaut, superviseur, S-039 / R-081), listener mTLS
+  `127.0.0.1:8444`, TLS interne, `react-router-dom` 7.18.7, tests e2e Playwright (R-161).
+- Non vérifié : Windows, macOS, exécution de longue durée ; les e2e Playwright ne sont pas dans la CI.
 
 ### Dépannage
 

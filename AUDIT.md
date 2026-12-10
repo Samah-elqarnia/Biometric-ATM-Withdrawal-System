@@ -3,7 +3,7 @@
 - **Date** : 8 décembre 2026. **Branche** : `feature/frontend`. **Base** : `ae962c3` (merge `feature/securite`).
 - **Référentiels** : `docs/Repartition_projet_biometrique.pdf` (sections 1 à 9) et `docs/Projet_Système biométrique multimodal_v2.0.0.pdf`.
 - **Méthode** : audit en lecture seule, dans un venv jetable, avec des PostgreSQL 16 jetables sous Docker et le backend réel servi par uvicorn : exécution des tests, appels des routes avec curl, lecture du code.
-- **État du dépôt** : aucun fichier suivi n'a été modifié pendant l'audit initial. Les sections 2 à 4 portent ensuite les statuts mis à jour en fin de phase 2.
+- **État du dépôt** : aucun fichier suivi n'a été modifié pendant l'audit initial. Les sections 2 à 4 portent ensuite les statuts mis à jour en fin de phase 2, puis après les travaux de la branche `feature/exigences-completes` (`GET /admin/status`, signature du corps du DAB, état de sécurité persistant, `POST /identify`, listener mTLS, TLS interne, react-router-dom 7, tests e2e Playwright). Les lignes de statut correspondantes sont signalées « branche exigences-completes ».
 
 Légende :
 - **Gravité** : BLOQUANT (le frontend ne peut pas fonctionner), IMPORTANT (non conforme au document ou au sujet), MINEUR.
@@ -76,6 +76,7 @@ Légende :
 
   Ce dossier n'est pas dans l'arborescence de la section 6.3, d'où le besoin de **votre validation**. Il faut aussi informer l'étudiant 3 de la limite résiduelle : le montant n'est protégé qu'entre le signeur et le backend.
 - **Statut (fin de phase 2)** : ✅ partiellement résolu. `deploy/atm-signer/` est livré : il détient `ATM_ID` et `ATM_SECRET` et signe les quatre routes du DAB, le navigateur ne voit jamais le secret. **Le mTLS n'est PAS livré** et aucun `.p12` n'est généré : le DAB est joint par nginx en HTTPS simple (certificat serveur de test), et le certificat client `atm-demo-01` reste inutilisé. Le texte « en mTLS de test » ci-dessus est la proposition initiale, non réalisée. Les textes signés sont documentés avec un exemple vérifiable (G12, `docs/api.md`).
+- **Mise à jour (branche exigences-completes)** : un **listener mTLS** distinct existe maintenant (R-023, R-134) : port 8443 du conteneur nginx, publié sur `127.0.0.1:8444` (`MTLS_PORT`), certificat client obligatoire, quatre routes DAB seulement. Il s'ajoute au HMAC du signer sans le remplacer, et le listener public 443 n'exige toujours aucun certificat client. Les certificats sont **de test** (`deploy/nginx/gen-mtls-certs.sh`) : pas de PKI de production, pas de révocation ni de rotation. Le certificat `atm-demo-01` de `generate_test_certs.sh` reste inutilisé. Le corps de la requête est désormais couvert par `X-ATM-Signature` (voir E3-5). Statut actuel : ✅ résolu pour le périmètre de démonstration, avec les limites ci-dessus.
 
 ---
 
@@ -139,7 +140,7 @@ Conformes (VÉRIFIÉ) :
 | E2-14 | `models/*.py` | Les identifiants sont en `VARCHAR(36)` et non en `UUID`, et il n'y a pas de `CHECK (balance >= 0)`. | MINEUR | DIFFICILE | À RENVOYER à l'étudiant 2 (à justifier dans le rapport) | ⏳ reste à faire |
 | E2-15 | `lifecycle_service.py:43-71` | La révocation met les gabarits à zéro sans supprimer la ligne, il n'y a pas de suppression réelle et une CNIE révoquée ne peut pas être réenrôlée (409). `PUT /templates` ne met pas à jour `model_version`. | MINEUR | FACILE (à documenter) | À RENVOYER à l'étudiant 2 | ✅ suppression de client ajoutée par l'étudiant 4 (b35ecb9, `DELETE /clients/{id}`), à valider par l'étudiant 2 ; ⏳ reste : une CNIE révoquée non supprimée n'est pas réenrôlable, `model_version` non mis à jour |
 | E2-16 | `docs/contracts.md:22-24` | Le document parle encore d'un `TemplateCipher` « provisoire ». | MINEUR | FACILE | À RENVOYER à l'étudiant 2 | ✅ corrigé par l'étudiant 4 (G6, `fix(backend): 2-decimal amounts, optional CORS…`) |
-| E2-17 | — | `POST /identify` est absent (route facultative). | MINEUR | — | À mentionner dans le rapport | ⏳ reste à faire (facultatif, à mentionner) |
+| E2-17 | — | `POST /identify` est absent (route facultative). | MINEUR | — | À mentionner dans le rapport | ✅ ajoutée sur la branche exigences-completes (S-039, R-081) : identification 1:N **désactivée par défaut** (`ENABLE_IDENTIFICATION=0`, 404 sinon), superviseur seulement (permission `identify_subject`), 5 requêtes par minute et par utilisateur, jamais relayée côté DAB, meilleur candidat accepté seulement (pseudonyme et score), journal `identify_attempt` / `identify_match` ; risque documenté dans `security/README.md`. À valider par l'étudiant 2 |
 
 ---
 
@@ -156,18 +157,18 @@ Conformes (VÉRIFIÉ) :
 
 | # | Fichier:ligne | Problème et preuve | Gravité | Effort | Décision | Statut |
 |---|---|---|---|---|---|---|
-| E3-1 | `security_boundary.py:101-161`, rapport `03…/README.md:277-281` | Authentification du DAB par HMAC uniquement, sans proxy signeur ni mTLS : voir **B3** (signer livré en phase 2, mTLS non livré). | BLOQUANT | DIFFICILE | JE PEUX LE FAIRE MOI-MÊME dans `deploy/atm-signer/`, avec votre validation ; j'informe l'étudiant 3 | ✅ partiellement résolu : signer livré (`deploy/atm-signer/`) ; **mTLS non livré** (HTTPS simple) |
+| E3-1 | `security_boundary.py:101-161`, rapport `03…/README.md:277-281` | Authentification du DAB par HMAC uniquement, sans proxy signeur ni mTLS : voir **B3** (signer livré en phase 2, mTLS non livré). | BLOQUANT | DIFFICILE | JE PEUX LE FAIRE MOI-MÊME dans `deploy/atm-signer/`, avec votre validation ; j'informe l'étudiant 3 | ✅ résolu pour la démonstration : signer livré (`deploy/atm-signer/`) ; listener **mTLS** livré sur la branche exigences-completes (`127.0.0.1:8444`, certificats de test, R-023/R-134) ; pas de mTLS sur le listener 443 ni sur les liens internes |
 | E3-2 | `security/authorization/roles.py:16-19`, `routers/audit.py:17,24` | Il n'existe **pas de rôle Auditeur/DPO** : `GET /audit/events` est réservé à `admin`, alors que §5.1 et §4.2 attribuent cette lecture à l'auditeur et privent l'admin des données. La matrice `ROLE_PERMISSIONS` (`roles.py:23-42`) **n'est utilisée par aucune route** et contredit les gardes réels : elle donne `VIEW_CLIENTS` à l'admin, qui reçoit pourtant 403, et `ISSUE_APPROVAL` à l'agent. Enfin, `test_rbac.py` ne teste aucun code HTTP 403. VÉRIFIÉ : agent et superviseur → 403, admin → 200. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G8, `fix(securite): add auditor role…`) |
 | E3-3 | `routers/auth.py:36, 55` | `LOGIN_IP_LIMITER` (20 requêtes par 5 min) compte aussi **les connexions réussies** et n'est jamais remis à zéro. VÉRIFIÉ : 20 connexions réussies → 200, puis 429. Derrière nginx, tout le personnel partage la même IP, donc l'agence entière se retrouve bloquée. | IMPORTANT | FACILE | À RENVOYER à l'étudiant 3 ; en attendant, mes tests réutilisent les jetons | ✅ corrigé par l'étudiant 4 (G7, `fix(securite): count only failed logins…`) ; `X-Forwarded-For` non lu, voir `--proxy-headers` |
 | E3-4 | `withdrawal_service.py:91-112` | Limitation des 3 échecs incomplète : pas de temporisation ni de blocage par client, et `challenge_blocked` n'est pas journalisé dans la branche « refus biométrique » (voir E2-3). | IMPORTANT | DIFFICILE | À RENVOYER aux étudiants 3 et 2 | ✅ corrigé par l'étudiant 4 (G5, `fix(backend): limit biometric failures per client…`) |
-| E3-5 | `atm_auth.py:32-38` | La signature du DAB ne couvre ni le corps ni la chaîne de requête. VÉRIFIÉ : un corps modifié après signature (`amount` 999) est accepté (200) sur `/auth/challenge`. Le montant reste protégé au débit par `X-Transaction-Signature`. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 3 | ⏳ reste à faire (G11 non corrigé : avec le signeur) |
+| E3-5 | `atm_auth.py:32-38` | La signature du DAB ne couvre ni le corps ni la chaîne de requête. VÉRIFIÉ : un corps modifié après signature (`amount` 999) est accepté (200) sur `/auth/challenge`. Le montant reste protégé au débit par `X-Transaction-Signature`. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 3 | ✅ corrigé sur la branche exigences-completes : `X-ATM-Signature` couvre le SHA-256 du corps brut (sixième champ du texte signé, `\n`), recalculé par le signer sur le tampon exact transmis ; ancien format à cinq champs refusé ; vecteur vérifié en Python et en Node. **Reste** : la chaîne de requête n'est pas signée (refusée en amont par nginx et par le signer). À valider par l'étudiant 3 |
 | E3-6 | `jwt_handler.py:76`, `authentication.py:52-59` | Pas de `/auth/logout`, `jti` jamais vérifié, pas de `/auth/me`. Le jeton d'approbation superviseur reste réutilisable pendant 120 s. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G10, `fix(securite): add /auth/logout…`) ; usage unique du jeton d'approbation ⏳ |
 | E3-7 | `auth.py:285-288` | Sans clés configurées, `/auth/login` renvoie **500** au lieu de 503, et l'application démarre quand même. VÉRIFIÉ. L'événement d'audit est écrit avant l'émission du jeton. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G9, `fix(securite): 503 on missing keys…`) ; pas de contrôle au démarrage, volontairement |
 | E3-8 | `enrollment_service.py:70` | Le libellé de l'URI TOTP (`otpauth://…:CNIE`) contient la **CNIE**. VÉRIFIÉ. | MINEUR | FACILE | À RENVOYER aux étudiants 3 et 2 | ✅ corrigé par l'étudiant 4 (G9, `fix(securite): 503 on missing keys…`) |
 | E3-9 | `auth.py:99` | TOTP limité à 5 essais par minute et par session, sans blocage de la session ; le code 429 n'est pas journalisé. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ journalisation du 429 corrigée (d4ee80d) et blocage de la session après 3 échecs TOTP ajouté (6badb33), à valider par l'étudiant 3 ; limite 5/min inchangée |
 | E3-10 | `security/config.py:96-98`, `.env.example:15` | `SECURITY_HMAC_KEY` est exigée mais jamais utilisée. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G12, `fix(securite): document ATM canonical strings…`) |
 | E3-11 | `security/README.md:17`, rapport lignes 32 et 53 | La documentation présente la chaîne signée avec `\|` alors que le code utilise `\n`. Le montant doit être écrit avec 2 décimales dans `X-Transaction-Signature` : VÉRIFIÉ, `"300"` donne `422 integrity_failure`, alors que `"300.00"` donne 200. Ce n'est pas documenté. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G12, `fix(securite): document ATM canonical strings…`) |
-| E3-12 | `scripts/generate_test_certs.sh` | Pas de fichier `.p12` à importer dans un navigateur, et le CN `atm-demo-01` ne correspond à aucun `atm_devices.id`. VÉRIFIÉ sur une copie jetable. | MINEUR | FACILE | JE PEUX CORRIGER MOI-MÊME dans `deploy/` (export `.p12`, sans modifier le script de l'étudiant 3) | ⏳ non livré : aucun `.p12` n'est généré, puisqu'aucun mTLS n'est implémenté (sans objet en l'état) |
+| E3-12 | `scripts/generate_test_certs.sh` | Pas de fichier `.p12` à importer dans un navigateur, et le CN `atm-demo-01` ne correspond à aucun `atm_devices.id`. VÉRIFIÉ sur une copie jetable. | MINEUR | FACILE | JE PEUX CORRIGER MOI-MÊME dans `deploy/` (export `.p12`, sans modifier le script de l'étudiant 3) | ⏳ non livré : aucun `.p12` n'est généré. Le mTLS de la branche exigences-completes utilise `deploy/nginx/gen-mtls-certs.sh` (fichiers `.crt` et `.key`, essais avec `curl`), pas le certificat `atm-demo-01` ; l'import dans un navigateur n'est pas fourni |
 | E3-13 | divers | Type d'événement `withdrawal_withdrawal` ; `actor_id` vide pour les événements du DAB ; messages « Unknown ATM device » et « Invalid ATM signature » distincts, ce qui permet d'énumérer les DAB. | MINEUR | FACILE | À RENVOYER à l'étudiant 3 | ✅ corrigé par l'étudiant 4 (G9, `fix(securite): 503 on missing keys…`) ; `actor_id` des événements du DAB ⏳ |
 | E3-14 | `security/tests/` | Les noms de fichiers diffèrent de §5.3 (`test_jwt.py` au lieu de `test_authentication.py`, etc.), mais l'écart est documenté dans le README. | MINEUR | — | Aucune action | ✅ aucune action requise |
 
@@ -190,35 +191,68 @@ restent **à valider** par l'étudiant propriétaire du code.
 
 ## 6. Récapitulatif par étudiant
 
-Compteurs recalculés à partir des statuts actuels des sections 1 à 4 et de « Découvertes phase 2 ».
+Compteurs recalculés à partir des statuts actuels des sections 1 à 4 et de « Découvertes phase 2 » (branche exigences-completes ; les tests sont ceux relancés pour cette mise à jour : 36 + 206 + 75 = 317 réussis, 2 ignorés).
 « Traités » regroupe les points corrigés ou documentés par l'étudiant 4, à valider.
 
 | Étudiant | Tests actuels | Constats | Traités | Partiels | Ouverts | Découvertes phase 2 |
 |---|---|---|---|---|---|---|
 | 1 : biométrie | 36 réussis | 13 (E1-1 à E1-13) | 7 (E1-4, E1-5, E1-6, E1-7, E1-10, E1-11, E1-13 ; E1-13 sans la normalisation) | 0 | 6 (E1-1, E1-2, E1-3, E1-8, E1-9, E1-12) | P2-005 traité (isolation des clés obsolètes, baaed79) |
-| 2 : backend | 162 réussis, 2 ignorés (PostgreSQL) | 17 (E2-1 à E2-17) | 12 (E2-1 à E2-9, E2-11, E2-12, E2-16) | 1 (E2-15 : suppression de client ajoutée, CNIE révoquée et `model_version` restent) | 4 (E2-10, E2-13, E2-14, E2-17) | ouverts : P2-001, 002, 003 ; partiel : P2-007 ; traités : P2-008, 009, 011 |
-| 3 : sécurité | 69 réussis | 14 (E3-1 à E3-14) | 10 (E3-2, 3, 4, 6, 7, 8, 9, 10, 11, 13 ; E3-6 et E3-13 en partie) | 1 (E3-1 : signer livré, mTLS non) | 2 (E3-5 ; E3-12 sans objet sans mTLS) ; E3-14 sans action | ouverts : P2-004, 006 ; traité : P2-013 |
-| 4 : intégration | signer 9, portail 163, DAB 224 | 2 (E4-1, E4-2) | 1 (E4-1) | 1 (E4-2 : rapport et présentation à faire) | 0 | ouverts : P2-012, P2-014 ; clos : P2-010 |
+| 2 : backend | 206 réussis, 2 ignorés (PostgreSQL) | 17 (E2-1 à E2-17) | 13 (E2-1 à E2-9, E2-11, E2-12, E2-16, E2-17) | 1 (E2-15 : suppression de client ajoutée, CNIE révoquée et `model_version` restent) | 3 (E2-10, E2-13, E2-14) | ouverts : P2-001, 002, 003 ; partiel : P2-007 ; traités : P2-008, 009, 011 |
+| 3 : sécurité | 75 réussis | 14 (E3-1 à E3-14) | 12 (E3-1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 ; E3-6 et E3-13 en partie, E3-1 avec une PKI de test) | 0 | 1 (E3-12 : pas de `.p12`) ; E3-14 sans action | ouverts : P2-004, 006 ; traité : P2-013 |
+| 4 : intégration | signer 13, portail 163, DAB 224 ; e2e Playwright 8 (hors CI) | 2 (E4-1, E4-2) | 1 (E4-1) | 1 (E4-2 : rapport et présentation à faire) | 0 | ouvert : P2-012 ; traité : P2-014 ; clos : P2-010 |
 
 ---
 
-## 7. Conclusion de fin de phase 2
+## 7. Conclusion (fin de phase 2, mise à jour de la branche exigences-completes)
 
 **État** : les sept lots techniques sont livrés (signer, portail agence, DAB simulé, nginx TLS,
 Docker Compose, tests d'intégration, `docs/demo.md`). Les trois blocages de l'audit initial sont levés :
 - **B1 (CORS)** : contourné par l'architecture même origine (nginx) ;
 - **B2 (`account_id` / `template_id`)** : traité (G1), à valider par l'étudiant 2 ;
-- **B3 (authentification du DAB)** : signer livré. **Le mTLS n'est pas implémenté** (TLS simple,
-  certificats de test) et E3-5 (corps non couvert par les en-têtes `X-ATM-*`) reste ouvert ; le
-  corps d'un retrait est protégé par `X-Transaction-Signature`.
+- **B3 (authentification du DAB)** : signer livré ; la branche exigences-completes ajoute le corps
+  dans `X-ATM-Signature` (E3-5), un listener mTLS de test (`127.0.0.1:8444`) et le TLS vérifié entre
+  les services (S-052, R-101).
 
-**Tests unitaires** (relancés après les derniers correctifs de code) : pytest des étudiants 1 à 3 :
-267 réussis, 2 ignorés (tests PostgreSQL sans base) ; signer : 9 ; portail : 163 ; DAB : 224.
-**Pile Compose** (clone propre, dernière exécution) : script de fumée 74 réussis ; suite d'intégration
-68 réussis, 10 non exécutés (parcours navigateur, concurrence, accès direct à une route frontend) ;
-`deploy/nginx/test_routing.sh` : 261 réussis (un premier passage a donné un échec sur un contrôle
-sensible au temps, « Retry-After: 2 » après une rafale ; deux relances : 261 réussis, 0 échec).
-Aucun parcours dans un navigateur réel n'a été exécuté.
+**Ajouts de la branche exigences-completes** :
+- `GET /admin/status` (permission `VIEW_CONFIG`, rôle `admin`, R-095) : état technique en lecture seule ;
+- nonces du DAB et compteurs de limitation persistants (migration `0005`, tables `used_nonces` et
+  `rate_limit_counters`, clés stockées sous forme d'empreinte HMAC) : un rejeu ou un verrouillage
+  survit à un redémarrage ;
+- `POST /identify` (S-039, R-081) : désactivée par défaut, superviseur seulement ;
+- listener mTLS nginx (R-023, R-134) et TLS interne (S-052, R-101) ;
+- `react-router-dom` 7.18.7 dans les deux frontends (P2-014) ;
+- projet Playwright `e2e/` (R-161), captures `docs/captures/e2e_*.png` ;
+- correction de `AtmSession` : les événements `input` et `change` rafraîchissent l'inactivité après le
+  gestionnaire de l'`<input>` (rafraîchissement différé), sans lui faire relire une valeur remise à zéro.
+
+**Tests** (relancés pour cette mise à jour) : pytest des étudiants 1 à 3 : **317 réussis, 2 ignorés**
+(tests PostgreSQL sans base) ; signer : 13 ; portail : 163 ; DAB : 224. `deploy/compose-smoke.sh` :
+102 réussis ; `deploy/nginx/test_routing.sh` : 292 réussis (derniers chiffres communiqués, pile
+Docker non relancée pour cette mise à jour). **e2e Playwright : 8 tests**, pilotant le portail et le
+DAB dans Chromium headless sur la pile Compose ; ils ne sont **pas exécutés par la CI** (pile
+Docker requise). Un premier passage de l'ancien `test_routing.sh` avait donné un échec sur un
+contrôle sensible au temps (« Retry-After: 2 » après une rafale).
+
+**Limites restantes (déclarées, non corrigées)** :
+- l'adresse cliente vue par le backend est celle de la **passerelle Docker** du réseau `edge` (par
+  exemple 172.28.11.1), pas celle du poste ; pour les quatre routes DAB, c'est l'adresse du signer
+  (P2-012). Les limiteurs par IP regroupent donc les postes ;
+- biométrie **synthétique** : aucun modèle appris, aucun contrôle de vivacité, FAR = FRR = EER = 0 sur
+  données synthétiques, aucune donnée réelle ;
+- **PKI de test seulement** : AC locales, pas de révocation (ni CRL ni OCSP), pas de rotation, clés
+  sur un volume lisible par root ; pas de PKI de production ;
+- la sonde de santé de nginx utilise `wget --no-check-certificate` sur la boucle locale du conteneur
+  (busybox ne vérifie pas une AC) ;
+- **pas de mTLS interne** : les liens nginx, signer, backend et PostgreSQL sont en TLS vérifié mais sans
+  certificat client ; le mTLS externe ne concerne que le listener 8444 ;
+- la chaîne de requête du DAB n'est pas signée (refusée en amont) ;
+- le conteneur nginx démarre son processus maître en root ;
+- aucun parcours e2e n'est dans la CI ; le retrait avec TOTP, l'audit et l'expiration de session ne
+  sont pas couverts côté navigateur.
+
+**Reste ouvert côté biométrie** (non traité à ce stade de la branche) : R-036, R-037, R-039, R-040
+(un bruit aléatoire est encore accepté comme empreinte), R-057 (zéro ou plusieurs visages), S-014
+(évaluation sur données synthétiques) et S-050.
 
 **Défauts ouverts** : voir le tableau de la section 6. Aucun ne bloque la démonstration.
 Aucune conformité à la loi 09-08 ni autorisation de la CNDP n'est revendiquée.
@@ -237,18 +271,20 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
   - « ✅ corrigé par l'étudiant 4 (Gn, commit) » ;
   - « ✅ contourné » ;
   - « ⏳ reste à faire » (« non touché » pour l'étudiant 1).
-- **Tests** à la fin des corrections : **221 passed, 2 skipped** (contre 102 passed et
+- **Tests** à la fin des corrections (G1 à G12) : **221 passed, 2 skipped** (contre 102 passed et
   1 skipped au moment de l'audit, suites biométrie + backend + sécurité réunies). PostgreSQL :
-  2 passed. Parcours HTTP réel : OK.
-- **OpenAPI** : 19 chemins, 20 opérations. Les nouvelles routes sont
-  `GET /clients/{id}/transactions` (G1), `GET /auth/me` et `POST /auth/logout` (G10).
-- **Migrations ajoutées** : `0003_client_failed_verifications` (G5) et
-  `0004_revoked_tokens` (G10). `alembic upgrade head` est obligatoire.
+  2 passed. Parcours HTTP réel : OK. Après la branche exigences-completes : **317 passed, 2 skipped**.
+- **OpenAPI** : 21 chemins, 23 opérations. Les nouvelles routes sont
+  `GET /clients/{id}/transactions` (G1), `GET /auth/me` et `POST /auth/logout` (G10), puis, sur la
+  branche exigences-completes, `GET /admin/status` et `POST /identify`.
+- **Migrations ajoutées** : `0003_client_failed_verifications` (G5),
+  `0004_revoked_tokens` (G10) et `0005_persistent_security_state` (nonces et compteurs persistants).
+  `alembic upgrade head` est obligatoire.
 - **Non corrigés notables** :
-  - E3-5 (signature du corps), non corrigé malgré le signer livré en phase 2 ;
-  - B3/E3-1 : signer livré en phase 2, mais mTLS non livré ; E3-12 (`.p12`) non livré ;
+  - E3-12 (`.p12` pour un navigateur) non livré ; E3-5 et B3/E3-1 sont traités sur la branche
+    exigences-completes (corps signé, listener mTLS de test), sans PKI de production ;
   - l'usage unique du jeton d'approbation ;
-  - E2-10, E2-13, E2-14, E2-17, et E2-15 en partie (voir la section « Écarts de conformité traités ») ;
+  - E2-10, E2-13, E2-14, et E2-15 en partie (voir la section « Écarts de conformité traités ») ;
   - `biometrics/` : E1-1 à E1-3, E1-8, E1-9, E1-12.
 
 ## Écarts de conformité traités après l'audit
@@ -264,6 +300,16 @@ relancées. Le statut indique ce qui reste vrai après correction.
 | R-059 (tests visage et fusion) | Visage différent sous le seuil ; seuils exacts de `make_decision` | 8fce1da | Partiel : pas de test « zéro ou plusieurs visages », la détection n'existe pas (R-057 ouvert) |
 | R-049 (pas d'appariement artificiel) | Avertissement en tête et à l'exécution de `real_dataset_demo.py`, note dans `biometrics/README.md` | 4d28c32 | Conforme : script conservé, signalé comme hors évaluation |
 | S-064 (métriques) | Clés Olivetti/SOCOFing isolées sous `legacy_single_modality_olivetti_socofing`, non servies par `GET /metrics` | baaed79 | Partiel : les taux restent nuls sur données synthétiques (S-014) |
+| R-095 (état technique pour l'administrateur) | `GET /admin/status` (permission `VIEW_CONFIG`, rôle `admin` seulement) : version, seuils, limites de débit, drapeaux ; lecture seule, sans secret ; test de dérive RBAC | branche exigences-completes | Conforme côté code ; aucune migration |
+| E3-5 (corps du DAB non signé) | `X-ATM-Signature` couvre le SHA-256 du corps brut ; le signer calcule l'empreinte sur le tampon exact transmis ; vecteur commun Python / Node | branche exigences-completes | Conforme pour le corps ; la chaîne de requête reste non signée (refusée en amont) |
+| Nonces et limiteurs persistants | `DbNonceStore` et `DbRateLimiter` (tables `used_nonces`, `rate_limit_counters`, migration `0005`), empreintes HMAC, nonce refusé si la base est indisponible | branche exigences-completes | Conforme ; fenêtre fixe, horloges des réplicas à synchroniser |
+| S-039, R-081 (identification 1:N) | `POST /identify` désactivée par défaut, superviseur seulement, 5 requêtes par minute, jamais relayée côté DAB, meilleur candidat seulement, journal sans donnée personnelle | branche exigences-completes | Conforme sous drapeau ; analyse d'impact préalable requise avant activation ; biométrie synthétique |
+| R-023, R-134 (mTLS des DAB) | Listener nginx 8443 (hôte `127.0.0.1:8444`), certificat client obligatoire, quatre routes DAB seulement ; certificats de test (`gen-mtls-certs.sh`) | branche exigences-completes | Partiel : PKI de test, sans révocation ni rotation ; le listener 443 reste sans certificat client |
+| S-052, R-101 (TLS interne) | nginx, signer, backend et PostgreSQL en TLS vérifié (AC interne de test, `proxy_ssl_verify on`, `verify-full`) | branche exigences-completes | Partiel : pas de mTLS interne ; sonde de santé nginx en `--no-check-certificate` sur la boucle locale |
+| R-161 (tests de bout en bout) | Projet Playwright `e2e/` : 8 tests sur la pile Compose, captures `docs/captures/e2e_*.png` | branche exigences-completes | Partiel : hors CI, retrait avec TOTP et expiration de session non couverts |
+| P2-014 (react-router) | `react-router-dom` 7.18.7 dans les deux frontends ; tests portail 163 et DAB 224 relancés | branche exigences-completes | Conforme ; voir P2-014 |
+| Saisie dans le DAB (`AtmSession`) | Les événements `input` et `change` rafraîchissent l'inactivité après le gestionnaire de l'`<input>` (mise à jour différée) | branche exigences-completes | Corrigé ; révélé par les tests e2e |
+| R-036, R-037, R-039, R-040, R-057, S-014, S-050 (visage, empreinte, évaluation) | Non traités à ce stade de la branche | — | **Ouvert** (biométrie synthétique ; un bruit aléatoire reste accepté ; pas de détection de plusieurs visages) |
 
 ## Découvertes phase 2
 
@@ -363,6 +409,7 @@ relancées. Le statut indique ce qui reste vrai après correction.
 - Observé : pour les 4 routes DAB, le backend voit l'adresse du signer ; les limiteurs par IP de ces routes sont donc communs à tous les DAB.
 - Impact : limite de débit par IP peu utile sur ces routes. Les limiteurs par compte, par défi et par client restent actifs.
 - Sévérité : faible. Bloquant : non. Décision : conservé tel quel, documenté. Statut : ouvert (risque résiduel).
+- Mise à jour branche exigences-completes : toujours vrai. De plus, derrière Docker, nginx voit l'adresse de la passerelle du réseau `edge` et non celle du poste : même pour les routes du personnel, `X-Forwarded-For` contient la passerelle, donc les limiteurs par IP regroupent les postes de l'hôte. Les compteurs par compte, par défi et par client restent la référence.
 
 ### P2-013 : `scripts/generate_test_certs.sh` n'est pas exécutable
 - Lot : 3. Responsable : 3 (script d'origine).
@@ -373,5 +420,6 @@ relancées. Le statut indique ce qui reste vrai après correction.
 ### P2-014 : `react-router` vulnérable dans les deux frontends (npm audit)
 - Lot : 7 (dépendance des lots 2a/2b). Responsable : 4 (frontend).
 - Observé : `npm audit --omit=dev` signale `react-router`/`react-router-dom` 6.x (avis d'open redirect, ReDoS dans matchPath, injection via deserializeErrors en SSR). Les avis SSR ne s'appliquent pas (rendu client seulement) ; le risque d'open redirect est limité car aucune redirection n'est construite à partir d'une entrée utilisateur (non audité exhaustivement). Aussi : esbuild (serveur de développement) et tinypool, en dépendances de développement. Le correctif exige react-router 7 (changement majeur).
-- Sévérité : moyenne. Bloquant : non. Décision : non corrigé, pas de mise à jour forcée (risque de casser les 382 tests vitest) ; à traiter par l'étudiant 4 avant toute exposition réelle. Statut : ouvert.
-- Mise à jour fin de phase 2 : `npm audit --omit=dev` relancé sur les deux frontends. La version installée, `react-router-dom` 6.30.6, est la dernière de la branche 6.x, et les quatre avis (GHSA-wrjc-x8rr-h8h6, GHSA-337j-9hxr-rhxg, GHSA-7m2v-44vx-v55w, GHSA-x8j4-g9rr-8j87) couvrent toute la branche 6.x : aucune mise à jour dans la même version majeure ne les corrige. Passage à la 7.x non fait (changement majeur). Statut actuel : ouvert, limite déclarée.
+- Sévérité : moyenne. Bloquant : non. Décision initiale : non corrigé, pas de mise à jour forcée (risque de casser les 382 tests vitest). Statut initial : ouvert.
+- Mise à jour fin de phase 2 : `npm audit --omit=dev` relancé sur les deux frontends. La version installée, `react-router-dom` 6.30.6, est la dernière de la branche 6.x, et les quatre avis (GHSA-wrjc-x8rr-h8h6, GHSA-337j-9hxr-rhxg, GHSA-7m2v-44vx-v55w, GHSA-x8j4-g9rr-8j87) couvrent toute la branche 6.x : aucune mise à jour dans la même version majeure ne les corrige.
+- Mise à jour branche exigences-completes : passage à `react-router-dom` **7.18.7** dans les deux frontends. Les tests vitest sont relancés et passent (portail 163, DAB 224, soit 387 contre 382 au moment de la décision initiale). Statut actuel : **traité (clos)**. Les dépendances de développement (esbuild du serveur de développement, tinypool) ne sont pas concernées par ce passage.

@@ -78,8 +78,9 @@ backend --TLS verify-full--> PostgreSQL
 3. Authentification HMAC du DAB : le signer ajoute `X-ATM-ID/Timestamp/Nonce/Signature` (et
    `X-Transaction-Signature` pour le retrait). C'est une authentification applicative, **pas** du
    chiffrement : le HMAC ne protege pas la confidentialite du corps.
-4. mTLS : **non implemente**. Le HMAC et l'isolation reseau suffisent au perimetre ; un exemple
-   commente figure dans `conf/atm-access.conf`. Ne pas le considerer comme actif.
+4. mTLS externe : **implemente seulement sur le listener 8443 des DAB** (hote `127.0.0.1:8444`, voir
+   la section dediee ci-dessous), avec une AC de test. Le listener public 443 n'exige aucun certificat
+   client ; il n'y a pas de mTLS sur les liens internes. Le mTLS s'ajoute au HMAC, il ne le remplace pas.
 
 En-tetes (sur `/api/` et `/api/atm/`) : `X-ATM-ID`, `X-ATM-Timestamp`, `X-ATM-Nonce`,
 `X-ATM-Signature`, `X-Transaction-Signature`, `Forwarded`, `X-Forwarded-Host`,
@@ -233,6 +234,7 @@ Il affiche `[ok]`, `[FAIL]` ou `[skip]` et un bilan ; code de retour 0 si aucun 
   biometrie, TOTP, signature de transaction). `conf/atm-access.conf` permet de limiter par IP.
 - E3-5 corrige pour le corps : `X-ATM-Signature` couvre le SHA-256 du corps brut (pas la query,
   refusee en amont).
+- Verification actuelle : `test_routing.sh` 292 reussis ; `deploy/compose-smoke.sh` 102 reussis.
 - Liens internes en HTTPS verifie (AC interne de test, pas de mTLS interne) ; mTLS externe seulement sur le listener 8443 des DAB, avec une AC de test
   (voir la section dediee) ; le listener 443 n'exige aucun certificat client.
 - Journal d'erreurs : peut contenir des query strings (voir plus haut).
@@ -240,10 +242,15 @@ Il affiche `[ok]`, `[FAIL]` ou `[skip]` et un bilan ; code de retour 0 si aucun 
   peuvent regrouper des postes derriere un meme NAT ou la passerelle Docker).
 - Le conteneur nginx s'execute avec un processus maitre root (image officielle) ; les processus de
   travail tournent sous l'utilisateur `nginx`.
-- Navigateur : seules les pages `/agency/`, `/agency/clients`, `/atm/`, `/atm/resultat` ont ete
-  chargees dans Chrome headless (`--dump-dom`, console journalisee) : aucune violation CSP n'a ete
-  rapportee (un temoin positif avec script inline en rapporte bien une). Aucun parcours
-  interactif (saisie, QR TOTP, apercus blob) n'a ete execute dans un navigateur.
+- Navigateur : les pages `/agency/`, `/agency/clients`, `/atm/`, `/atm/resultat` ont ete chargees
+  dans Chrome headless (`--dump-dom`, console journalisee) : aucune violation CSP n'a ete rapportee
+  (un temoin positif avec script inline en rapporte bien une). Le projet Playwright `e2e/` (R-161,
+  8 tests, Chromium headless, pile Compose reelle, captures `docs/captures/e2e_*.png`) execute en plus
+  des parcours interactifs ; il n'est pas lance par la CI, et le retrait avec TOTP n'y est pas couvert.
+- Sonde de sante Compose : `wget --no-check-certificate` sur `https://127.0.0.1/healthz`, boucle
+  locale du conteneur (limite assumee : busybox ne verifie pas une AC).
+- Derriere Docker, l'adresse cliente vue par nginx puis par le backend est celle de la passerelle du
+  reseau `edge` ; pour les routes DAB, le backend voit l'adresse du signer.
 
 ## Pour Docker Compose (Lot 4, documentation seulement, rien de ceci n'est configure ni teste ici)
 
