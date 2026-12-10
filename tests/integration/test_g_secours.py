@@ -87,7 +87,12 @@ def test_g06_absence_de_double_debit(stack):
     c, body = _prepare(stack)
     token = stack.approval_token(body).json()["approval_token"]
     first = stack.alternative(body, token)
-    second = stack.alternative(body, token)
+    # E3-6 : le meme jeton d'approbation ne sert qu'une fois.
+    replay = stack.alternative(body, token)
+    assert replay.status_code == 403 and code_of(replay) == "approval_reused"
+    # La cle d'idempotence protege toujours contre un double debit : un NOUVEAU
+    # jeton rejoue la meme operation et rend la meme transaction.
+    second = stack.alternative(body, stack.approval_token(body).json()["approval_token"])
     assert first.status_code == second.status_code == 200
     assert first.json()["transaction_id"] == second.json()["transaction_id"]
     assert stack.balance(c) == INITIAL - Decimal("300.00")

@@ -206,19 +206,23 @@ une seule fois au démarrage.
   nginx -> backend (routes du personnel), signer -> backend et backend/migrate -> PostgreSQL sont
   chiffrés ET vérifiés (chaîne et nom : `proxy_ssl_verify on`, vérification TLS de Node,
   `sslmode=verify-full`). PostgreSQL refuse toute connexion réseau sans TLS (`pg_hba.conf` : uniquement
-  `hostssl`). Les clés sont montées en lecture seule, une par service ; elles ne sont pas versionnées.
-  Reste en HTTP : uniquement le port 80 de nginx (redirection vers HTTPS) ; la sonde de santé de nginx
-  (`wget --no-check-certificate https://127.0.0.1/healthz`, boucle locale du conteneur, busybox ne sait
-  pas vérifier une AC) est une limite assumée. Pas de certificat client sur les liens internes (pas de
-  mTLS interne) ; AC de test non révocable, sans rotation ; les clés transitent par un volume Docker
-  lisible par root sur l'hôte. Le mTLS externe (8444) est celui des DAB. Le conteneur nginx démarre son processus maître en root avec
+  `hostssl`) **et** sans certificat client (`clientcert=verify-ca`). Les liens sont donc **mutuels**
+  (mTLS interne) : nginx et le signer presentent leur certificat client au backend, le signer et le
+  backend/`migrate` le leur a PostgreSQL ; uvicorn et le signer le rendent obligatoire
+  (`--ssl-cert-reqs 2`, `requestCert`). Les clés sont montées en lecture seule, une par service ;
+  elles ne sont pas versionnées.
+  Reste en HTTP : uniquement le port 80 de nginx (redirection vers HTTPS). La sonde de santé de nginx
+  vérifie le certificat : `curl --cacert /etc/nginx/certs/ca.crt https://127.0.0.1/healthz` (le wget de
+  BusyBox n'a pas d'option d'AC, d'où `curl` dans l'image). AC de test non révocable, sans rotation ;
+  les clés transitent par un volume Docker lisible par root sur l'hôte. Le mTLS externe (8444) est
+  celui des DAB. Le conteneur nginx démarre son processus maître en root avec
   quatre capacités (CHOWN, SETUID, SETGID, DAC_READ_SEARCH).
 - Derrière Docker, l'adresse cliente vue par nginx est celle de la passerelle du réseau `edge`
   (par exemple 172.28.11.1) : les limiteurs par IP regroupent donc tous les postes de l'hôte.
 - Limites déclarées : biométrie **synthétique** (aucun modèle appris, aucune donnée réelle) ; PKI de
-  **test** seulement (pas de révocation, pas de rotation, pas de PKI de production) ; pas de mTLS
-  interne ; la chaîne de requête du DAB n'est pas signée ; l'IP cliente vue par le backend est celle de la
-  passerelle Docker (et celle du signer pour les routes DAB). Le point biométrique S-014
+  **test** seulement (pas de révocation, pas de rotation, pas de PKI de production) ; l'IP cliente vue
+  par le backend est celle de la passerelle Docker (et celle du signer pour les routes DAB). Le point
+  biométrique S-014
   reste ouvert ; R-036, R-037, R-057 et S-050 sont traités au lot L1 (détection de visage opt-in,
   descripteur LBP+HOG ; voir `AUDIT.md` et `biometrics/README.md`).
 - Ajouts de la branche `feature/exigences-completes` : `GET /admin/status` (rôle `admin`, R-095),

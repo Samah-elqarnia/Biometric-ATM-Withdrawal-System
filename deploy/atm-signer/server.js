@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { pathToFileURL } from 'node:url';
-import { ROUTES, newHeaders } from './signing.js';
+import { ROUTES, newHeaders, requestTarget } from './signing.js';
 
 const RESPONSE_HEADERS = [
   'content-type', 'retry-after', 'www-authenticate', 'allow',
@@ -43,10 +43,29 @@ export function readConfig(env = process.env) {
   if (Boolean(certFile) !== Boolean(keyFile)) {
     throw new Error('ATM_SIGNER_TLS_CERT and ATM_SIGNER_TLS_KEY must be set together');
   }
+  // mTLS interne (R-101) : le signer exige un certificat client signe par l'AC interne
+  // (nginx), et presente le sien au backend (ATM_CLIENT_CERT_FILE/KEY).
+  const clientCertFile = env.ATM_CLIENT_CERT_FILE;
+  const clientKeyFile = env.ATM_CLIENT_KEY_FILE;
+  if (Boolean(clientCertFile) !== Boolean(clientKeyFile)) {
+    throw new Error('ATM_CLIENT_CERT_FILE and ATM_CLIENT_KEY_FILE must be set together');
+  }
+  if (certFile && !caFile) {
+    throw new Error('ATM_BACKEND_CA_FILE is required to verify DAB client certificates');
+  }
+  if (origin.protocol === 'https:' && !clientCertFile) {
+    throw new Error('ATM_CLIENT_CERT_FILE is required for an https ATM_BACKEND_ORIGIN');
+  }
   const backendCa = caFile ? fs.readFileSync(caFile) : undefined;
-  const tls = certFile ? { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) } : undefined;
+  const tls = certFile ? {
+    cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile),
+    ca: backendCa, requestCert: true, rejectUnauthorized: true,
+  } : undefined;
+  const client = clientCertFile ? {
+    cert: fs.readFileSync(clientCertFile), key: fs.readFileSync(clientKeyFile),
+  } : undefined;
   return {
-    atmId, secret, origin, backendCa, tls,
+    atmId, secret, origin, backendCa, tls, client,
     host: env.ATM_SIGNER_HOST || '0.0.0.0', port,
     maxBodyBytes: MAX_BODY_BYTES, timeoutMs: UPSTREAM_TIMEOUT_MS,
   };
@@ -88,9 +107,10 @@ async function readBody(req, maxBytes) {
   });
 }
 
-function relay(config, path, body, contentType, res) {
+function relay(config, path, query, body, contentType, res) {
+  const target = requestTarget(path, query);
   const headers = {
-    ...newHeaders(config, path, body),
+    ...newHeaders(config, path, body, Date.now(), query),
     'Content-Type': contentType,
     'Content-Length': String(body.length),
   };
@@ -100,8 +120,12 @@ function relay(config, path, body, contentType, res) {
     options.minVersion = 'TLSv1.2';
     options.rejectUnauthorized = true;
     if (config.backendCa) options.ca = config.backendCa;
+    if (config.client) {
+      options.cert = config.client.cert;
+      options.key = config.client.key;
+    }
   }
-  const upstream = (secure ? https : http).request(new URL(path, config.origin), options, (response) => {
+  const upstream = (secure ? https : http).request(new URL(target, config.origin), options, (response) => {
     if (response.statusCode >= 300 && response.statusCode < 400) {
       response.resume();
       error(res, 502, 'upstream_redirect', 'Backend redirect refused');
@@ -128,8 +152,13 @@ function relay(config, path, body, contentType, res) {
 
 export function createServer(config) {
   const handler = async (req, res) => {
-    const path = req.url;
-    if (!ROUTES.has(path)) {
+    // E3-5 : le chemin seul choisit la route ; la query est signee et relayee telle quelle.
+    const target = req.url;
+    const separator = target.indexOf('?');
+    const path = separator === -1 ? target : target.slice(0, separator);
+    const query = separator === -1 ? '' : target.slice(separator + 1);
+    // Un fragment n'est jamais transmis a l'amont : il rendrait la signature ambigue.
+    if (target.includes('#') || !ROUTES.has(path)) {
       error(res, 404, 'not_found', 'Route not found');
       req.resume();
       return;
@@ -157,7 +186,7 @@ export function createServer(config) {
     let body;
     try {
       body = await readBody(req, config.maxBodyBytes);
-      relay(config, path, body, contentType, res);
+      relay(config, path, query, body, contentType, res);
     } catch (cause) {
       if (!res.headersSent) {
         const status = cause.status || 422;

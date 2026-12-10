@@ -52,6 +52,9 @@ def update_template(
     template.fingerprint_template = encrypted.fingerprint
     template.fingerprint_nonce = encrypted.fingerprint_nonce
     template.key_version = encrypted.key_version
+    # E2-15: the new template was produced by the current extractor; keep its
+    # model version with it, so a replaced template never claims the old one.
+    template.model_version = encrypted.model_version
     record(
         db, "template_updated", actor_id=actor_id, subject_id=client.id,
         detail=template.id,
@@ -61,6 +64,10 @@ def update_template(
 
 def revoke_template(db: Session, template_id: str, *, actor_id: str) -> None:
     template, client = get_template(db, template_id)
+    # E2-15: anonymise the CNIE like a deletion does, so the same person can be
+    # enrolled again. The row stays (tombstone) for the account, transaction and
+    # audit foreign keys; the name is kept for the audit trail only.
+    client.cnie = "revoked-" + hashlib.sha256(client.id.encode()).hexdigest()[:20]
     client.status = "revoked"
     account = db.scalar(select(Account).where(Account.client_id == client.id))
     account.status = "suspended"

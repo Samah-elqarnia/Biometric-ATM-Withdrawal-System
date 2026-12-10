@@ -21,7 +21,9 @@ def decode_image(image_bytes: bytes) -> Image.Image:
         if image.format not in ALLOWED_FORMATS:
             raise InvalidImageError("Only JPEG, PNG and BMP are accepted")
         if image.width > MAX_DIMENSION or image.height > MAX_DIMENSION:
-            raise LowImageQualityError("Image dimensions exceed 4096 pixels")
+            # E1-12: an oversized image is not a usable capture, it is a refused
+            # input (INVALID_IMAGE), not a quality verdict on a real capture.
+            raise InvalidImageError("Image dimensions exceed 4096 pixels")
         image.load()
     except (InvalidImageError, LowImageQualityError):
         raise

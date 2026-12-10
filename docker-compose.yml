@@ -13,11 +13,13 @@
 #   internal  : internal: true ; nginx, backend, atm-signer ; aucun acces Internet, aucune publication.
 #   db-net    : internal: true ; db, migrate, backend. nginx et le signer n'atteignent pas PostgreSQL.
 # TLS interne (R-101) : nginx -> signer, nginx -> backend, signer -> backend, backend/migrate -> db
-# sont chiffres et VERIFIES (AC interne de test, SAN = nom de service). Cles privees : le service
-# tls-init (one-shot, sans reseau) les copie du repertoire hote vers des volumes nommes avec le
-# bon proprietaire (postgres 999, backend 10001, signer 1000), mode 600 ; chaque service ne monte
-# que SA cle, en lecture seule. Reste en HTTP clair : le port 80 de nginx (redirection vers HTTPS),
-# rien d'autre.
+# sont chiffres et VERIFIES (AC interne de test, SAN = nom de service) et MUTUELS : chaque
+# appelant presente un certificat client (nginx, backend, atm-signer) que l'amont exige
+# (uvicorn --ssl-cert-reqs 2, signer requestCert, PostgreSQL clientcert=verify-ca). Cles
+# privees : le service tls-init (one-shot, sans reseau) les copie du repertoire hote vers des
+# volumes nommes avec le bon proprietaire (postgres 999, backend 10001, signer 1000), mode 600 ;
+# chaque service ne monte que SES cles, en lecture seule. Reste en HTTP clair : le port 80 de
+# nginx (redirection vers HTTPS), rien d'autre.
 # Les secrets ne sont donnes qu'aux services qui en ont besoin (pas de env_file) :
 #   db : POSTGRES_PASSWORD | migrate : DATABASE_URL, SEED_* | backend : cles applicatives,
 #   ATM_KEYS (secret du DAB cote serveur), DATABASE_URL | atm-signer : ATM_ID, ATM_SECRET | nginx : aucun.
@@ -52,6 +54,10 @@ services:
           install -o "$$uid" -g "$$uid" -m 644 /in/ca.crt "/out/$$svc/ca.crt"
           install -o "$$uid" -g "$$uid" -m 644 "/in/$$svc/server.crt" "/out/$$svc/server.crt"
           install -o "$$uid" -g "$$uid" -m 600 "/in/$$svc/server.key" "/out/$$svc/server.key"
+          if [ -e "/in/$$svc/client.crt" ]; then   # mTLS : cle client de ce service
+            install -o "$$uid" -g "$$uid" -m 644 "/in/$$svc/client.crt" "/out/$$svc/client.crt"
+            install -o "$$uid" -g "$$uid" -m 600 "/in/$$svc/client.key" "/out/$$svc/client.key"
+          fi
         done
     volumes:
       - type: bind
@@ -86,6 +92,10 @@ services:
       - ssl_key_file=/tls/server.key
       - -c
       - ssl_min_protocol_version=TLSv1.2
+      # mTLS (pg_hba clientcert=verify-ca) : PostgreSQL a besoin de l'AC pour verifier le
+      # certificat client de backend et migrate ; sans elle il refuse la connexion.
+      - -c
+      - ssl_ca_file=/tls/ca.crt
       - -c
       - hba_file=/etc/postgresql/pg_hba.conf
     volumes:
@@ -116,7 +126,8 @@ services:
     volumes:
       - tls-backend:/tls:ro
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atm}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-atm}?sslmode=verify-full&sslrootcert=/tls/ca.crt
+      # mTLS cote PostgreSQL : sslcert/sslkey = certificat client exige par pg_hba (verify-ca).
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atm}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-atm}?sslmode=verify-full&sslrootcert=/tls/ca.crt&sslcert=/tls/client.crt&sslkey=/tls/client.key
       SEED_MODE: ${SEED_MODE:-first}
       SEED_STAFF_PASSWORD: ${SEED_STAFF_PASSWORD:?SEED_STAFF_PASSWORD manquant, lancer deploy/gen-env.sh}
       SEED_ATM_ID: ${ATM_ID:?ATM_ID manquant, lancer deploy/gen-env.sh}
@@ -156,10 +167,17 @@ services:
       - /tls/server.key
       - --ssl-certfile
       - /tls/server.crt
+      # mTLS interne (R-101) : certificat client OBLIGATOIRE (nginx, signer), verifie contre
+      # l'AC interne. Une connexion sans certificat client est refusee avant FastAPI.
+      - --ssl-ca-certs
+      - /tls/ca.crt
+      - --ssl-cert-reqs
+      - "2"
     volumes:
       - tls-backend:/tls:ro
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atm}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-atm}?sslmode=verify-full&sslrootcert=/tls/ca.crt
+      # mTLS cote PostgreSQL : sslcert/sslkey = certificat client exige par pg_hba (verify-ca).
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atm}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-atm}?sslmode=verify-full&sslrootcert=/tls/ca.crt&sslcert=/tls/client.crt&sslkey=/tls/client.key
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET manquant, lancer deploy/gen-env.sh}
       AUDIT_HMAC_KEY: ${AUDIT_HMAC_KEY:?AUDIT_HMAC_KEY manquant, lancer deploy/gen-env.sh}
       TEMPLATE_ENCRYPTION_KEYS: ${TEMPLATE_ENCRYPTION_KEYS:?TEMPLATE_ENCRYPTION_KEYS manquant, lancer deploy/gen-env.sh}
@@ -182,7 +200,8 @@ services:
     healthcheck:
       # /openapi.json est servi par le backend (masque par nginx) ; aucune route ajoutee.
       # HTTPS, certificat verifie contre l'AC interne (nom de service backend, jamais d'option « sans verification »).
-      test: ["CMD", "python", "-c", "import ssl,urllib.request; urllib.request.urlopen('https://backend:8000/openapi.json', timeout=3, context=ssl.create_default_context(cafile='/tls/ca.crt')).read()"]
+      # mTLS : la sonde presente le certificat client du service (sans lui, uvicorn refuse).
+      test: ["CMD", "python", "-c", "import ssl,urllib.request; c=ssl.create_default_context(cafile='/tls/ca.crt'); c.load_cert_chain('/tls/client.crt','/tls/client.key'); urllib.request.urlopen('https://backend:8000/openapi.json', timeout=3, context=c).read()"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -200,9 +219,11 @@ services:
       ATM_ID: ${ATM_ID:?ATM_ID manquant, lancer deploy/gen-env.sh}
       ATM_SECRET: ${ATM_SECRET:?ATM_SECRET manquant, lancer deploy/gen-env.sh}
       ATM_BACKEND_ORIGIN: https://backend:8000
-      ATM_BACKEND_CA_FILE: /tls/ca.crt            # verification du certificat du backend (SAN backend)
+      ATM_BACKEND_CA_FILE: /tls/ca.crt            # AC interne : backend (SAN backend) ET certificats clients des DAB
       ATM_SIGNER_TLS_CERT: /tls/server.crt        # cote nginx : serveur HTTPS (SAN atm-signer)
       ATM_SIGNER_TLS_KEY: /tls/server.key
+      ATM_CLIENT_CERT_FILE: /tls/client.crt       # mTLS cote backend : le signer presente son certificat
+      ATM_CLIENT_KEY_FILE: /tls/client.key
     volumes:
       - tls-signer:/tls:ro
     depends_on:
@@ -214,7 +235,7 @@ services:
     healthcheck:
       # Le signer n'a que quatre routes POST : sonde TLS (poignee de main), certificat verifie
       # contre l'AC interne pour le nom atm-signer, sans route dediee.
-      test: ["CMD", "node", "-e", "const fs=require('fs');const s=require('tls').connect({host:'127.0.0.1',port:8080,servername:'atm-signer',ca:fs.readFileSync('/tls/ca.crt')},()=>process.exit(s.authorized?0:1));s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000)"]
+      test: ["CMD", "node", "-e", "const fs=require('fs');const s=require('tls').connect({host:'127.0.0.1',port:8080,servername:'atm-signer',ca:fs.readFileSync('/tls/ca.crt'),cert:fs.readFileSync('/tls/client.crt'),key:fs.readFileSync('/tls/client.key')},()=>process.exit(s.authorized?0:1));s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000)"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -263,6 +284,13 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # mTLS interne : nginx presente SON certificat client au backend et au signer.
+      - type: bind
+        source: ./deploy/internal-certs/nginx
+        target: /etc/nginx/internal-client
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       backend:
         condition: service_healthy
@@ -273,7 +301,9 @@ services:
       internal:
         ipv4_address: ${NGINX_IP:-172.28.10.10}
     healthcheck:
-      test: ["CMD", "wget", "--no-check-certificate", "-q", "-O", "/dev/null", "https://127.0.0.1/healthz"]
+      # HTTPS reellement verifie : curl contre l'AC qui a signe server.crt (SAN DNS:localhost
+      # et IP:127.0.0.1). Plus de --no-check-certificate dans la sonde.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "--cacert", "/etc/nginx/certs/ca.crt", "https://127.0.0.1/healthz"]
       interval: 10s
       timeout: 5s
       retries: 6

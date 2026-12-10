@@ -48,8 +48,10 @@ l'appelant et demandent un jeton valide, sans permission.
 
 Révocation (E3-6) : le `jti` d'un jeton présenté à `/auth/logout` est enregistré dans
 `revoked_tokens` jusqu'à l'expiration du jeton ; `get_actor` refuse alors ce jeton (401).
-Le jeton d'approbation superviseur n'est pas concerné (voir les points non corrigés de
-`docs/corrections_etudiants_2_3.md`).
+Le jeton d'approbation superviseur est **à usage unique** : son `jti` est inscrit dans
+`used_approvals` (migration `0006`) au moment de l'exécution ; une seconde présentation
+répond `403 approval_reused`. Un nouvel essai (après une erreur réseau) demande donc une
+nouvelle approbation ; la clé d'idempotence continue d'empêcher tout double débit.
 
 ## Textes canoniques signés par le DAB (E3-11)
 
@@ -61,15 +63,19 @@ le secret du DAB (`ATM_KEYS[atm_id]`). Les champs sont séparés par un **saut d
 porte directement sur le texte
 
 ```text
-<atm_id>\n<timestamp>\n<nonce>\n<MÉTHODE en majuscules>\n<chemin sans chaîne de requête>\n<SHA-256 hexadécimal du corps brut>
+<atm_id>\n<timestamp>\n<nonce>\n<MÉTHODE en majuscules>\n<chemin[?chaîne de requête]>\n<SHA-256 hexadécimal du corps brut>
 ```
 
 Le dernier champ est le SHA-256 (hexadécimal minuscule) des octets exacts du corps de la
 requête ; un corps vide donne `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
 (E3-5). Une signature calculée sans empreinte du corps (ancien format à cinq champs) est
-refusée, sans compatibilité ascendante. La chaîne de requête n'est pas signée : elle est
-refusée en amont par nginx et par le signer. Le corps modifié après signature, ou une
-signature rejouée, donnent `401 authentication_failed` / `409 replay_detected`.
+refusée, sans compatibilité ascendante. La cinquième ligne est la **cible exacte** de la
+requête : le chemin seul, ou `chemin?chaîne` si une chaîne de requête est présente (le `?`
+n'apparaît que dans ce cas, donc une requête sans query garde la signature historique). La
+chaîne de requête est donc signée : nginx et le signer la transmettent telle quelle, et
+l'ajouter ou la modifier après signature donne `401 authentication_failed`. Le corps modifié
+après signature, ou une signature rejouée, donnent `401 authentication_failed` /
+`409 replay_detected`.
 
 **2. Transaction** (`X-Transaction-Signature`, `security/transaction_security/transaction_integrity.py`) :
 on construit le texte `withdrawal` suivi des champs **triés par nom**, au format

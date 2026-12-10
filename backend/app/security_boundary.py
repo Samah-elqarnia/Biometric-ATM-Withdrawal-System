@@ -6,7 +6,8 @@ Three sources of identity are accepted, and only these:
   ``POST /auth/login``), re-checked against the ``users`` row so a suspended
   account loses access immediately;
 * ATM: HMAC-signed headers ``X-ATM-ID``, ``X-ATM-Timestamp``, ``X-ATM-Nonce``
-  and ``X-ATM-Signature`` (covering method, path and the SHA-256 of the body), with clock skew and single-use nonce checks;
+  and ``X-ATM-Signature`` (covering method, path with its query string and the
+  SHA-256 of the body), with clock skew and single-use nonce checks;
 * supervisor: a separate approval token in ``X-Supervisor-Approval`` whose
   ``operation_digest`` claim binds it to one operation.
 
@@ -68,11 +69,17 @@ class Actor:
 
 @dataclass(frozen=True)
 class SupervisorApproval:
-    """A verified approval, useless unless its digest matches the operation."""
+    """A verified approval, useless unless its digest matches the operation.
+
+    ``jti`` is the token identifier: it is recorded once the operation runs, so
+    the same approval cannot authorise a second withdrawal (E3-6).
+    """
 
     id: str
     role: str
     operation_digest: str
+    jti: str = ""
+    expires_at: datetime | None = None
 
 
 def http_error(exc: SecurityError, *, authenticate: bool = False) -> HTTPException:
@@ -90,8 +97,8 @@ def _unauthorized(message: str) -> HTTPException:
     )
 
 
-def _forbidden(message: str) -> HTTPException:
-    return HTTPException(403, {"code": "authorization_failed", "message": message})
+def _forbidden(message: str, code: str = "authorization_failed") -> HTTPException:
+    return HTTPException(403, {"code": code, "message": message})
 
 
 def get_actor(
@@ -143,6 +150,7 @@ async def get_atm(
             signature=signature or "",
             method=request.method,
             path=request.url.path,
+            query=request.url.query,   # E3-5: the query string is signed too
             body=body,
             secret=secrets.get(atm_id or ""),
             nonces=NONCES,
@@ -219,9 +227,16 @@ def get_supervisor_approval(
         id=claims.subject,
         role=claims.role,
         operation_digest=str(claims.claims["operation_digest"]),
+        jti=claims.jti,
+        expires_at=claims.expires_at,
     )
 
 
 def require_matching_approval(approval: SupervisorApproval, expected_digest: str) -> None:
     if not hmac.compare_digest(approval.operation_digest, expected_digest):
-        raise _forbidden("Supervisor approval is bound to a different operation")
+        # P2-004: its own code, so a bound-to-another-operation refusal is not
+        # mixed with a missing permission.
+        raise _forbidden(
+            "Supervisor approval is bound to a different operation",
+            code="approval_mismatch",
+        )

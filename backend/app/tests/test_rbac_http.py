@@ -27,6 +27,7 @@ STAFF_ROUTES = [
     # Allowed agent still needs the supervisor's approval token: 401 from that guard.
     ("POST", "/withdrawals/alternative", Permission.EXECUTE_ALTERNATIVE, 401),
     ("GET", "/metrics", Permission.VIEW_METRICS, 200),
+    ("GET", "/metrics/real", Permission.VIEW_METRICS, 200),
     ("GET", "/admin/status", Permission.VIEW_CONFIG, 200),
     # Feature flag on (see the tests): an authorised caller with no body gets 422.
     ("POST", "/identify", Permission.IDENTIFY_SUBJECT, 422),
@@ -93,6 +94,7 @@ EXPECTED_PATHS = {
         ("POST", "/auth/approval"): Permission.ISSUE_APPROVAL,
         ("POST", "/withdrawals/alternative"): Permission.EXECUTE_ALTERNATIVE,
         ("GET", "/metrics"): Permission.VIEW_METRICS,
+        ("GET", "/metrics/real"): Permission.VIEW_METRICS,
         ("GET", "/admin/status"): Permission.VIEW_CONFIG,
         ("POST", "/identify"): Permission.IDENTIFY_SUBJECT,
         ("GET", "/audit/events"): Permission.VIEW_AUDIT,

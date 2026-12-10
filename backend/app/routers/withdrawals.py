@@ -74,6 +74,8 @@ def alternative_route(
     transaction = alternative(
         db, request.client_id, request.account_id, request.amount,
         request.idempotency_key, actor.id, supervisor.id, request.cnie_checked,
+        motif=request.motif, approval_jti=supervisor.jti,
+        approval_expires_at=supervisor.expires_at,
     )
     return WithdrawalOut(
         transaction_id=transaction.id, status=transaction.status, amount=transaction.amount,

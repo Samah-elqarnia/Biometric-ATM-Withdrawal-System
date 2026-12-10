@@ -230,9 +230,12 @@ def create_challenge(
         )
         db.commit()
         raise _fallback_required(retry_after)
-    # Funds and limits are checked again under a lock at debit time.
     if amount <= 0:
         raise HTTPException(422, "Amount must be positive")
+    # E2-10: an amount above the balance or the daily limit is refused BEFORE
+    # any biometric or TOTP step. The authoritative check stays in debit(),
+    # under the account row lock, because another debit may happen meanwhile.
+    check_funds_and_limits(db, account, amount)
     challenge = AuthChallenge(
         nonce=secrets.token_urlsafe(32), client_id=client.id, account_id=account.id,
         atm_id=atm_id, amount=amount,

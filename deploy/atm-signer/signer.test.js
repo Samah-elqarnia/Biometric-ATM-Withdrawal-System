@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { createServer, readConfig } from './server.js';
-import { bodySha256, newHeaders, signRequest, transactionSignature } from './signing.js';
+import { bodySha256, newHeaders, requestTarget, signRequest, transactionSignature } from './signing.js';
 
 const ATM_ID = '55555555-5555-4555-8555-555555555555';
 const SECRET = 'demo-atm-secret-0123456789abcdef0123456789abcdef';
@@ -83,9 +83,12 @@ test('configuration fails closed', () => {
     ATM_BACKEND_ORIGIN: 'http://backend:8000/other' }), /HTTP origin without path/);
   assert.throws(() => readConfig({ ATM_ID, ATM_SECRET: SECRET,
     ATM_BACKEND_ORIGIN: 'ftp://backend:8000' }), /HTTP origin/);
-  // TLS interne : https accepte ; une AC sans origine https ou un certificat sans cle : refus.
+  // TLS interne : https accepte ; une AC sans origine https, un certificat sans cle, ou une
+  // origine https sans certificat client (mTLS) : refus.
   assert.equal(readConfig({ ATM_ID, ATM_SECRET: SECRET,
-    ATM_BACKEND_ORIGIN: 'https://backend:8000' }).origin.protocol, 'https:');
+    ATM_BACKEND_ORIGIN: 'http://backend:8000' }).origin.protocol, 'http:');
+  assert.throws(() => readConfig({ ATM_ID, ATM_SECRET: SECRET,
+    ATM_BACKEND_ORIGIN: 'https://backend:8000' }), /ATM_CLIENT_CERT_FILE|ATM_BACKEND_CA_FILE/);
   assert.throws(() => readConfig({ ATM_ID, ATM_SECRET: SECRET,
     ATM_BACKEND_ORIGIN: 'http://backend:8000', ATM_BACKEND_CA_FILE: '/x' }), /requires an https/);
   assert.throws(() => readConfig({ ATM_ID, ATM_SECRET: SECRET,
@@ -100,25 +103,32 @@ function makePki() {
     sh(`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ${name}.key ` +
        `-out ${name}.crt -days 2 -subj /CN=${name} -addext basicConstraints=critical,CA:TRUE`);
   };
-  const leaf = (name, signer) => {
-    writeFileSync(join(dir, `${name}.ext`), 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n');
+  const leaf = (name, signer, eku = 'serverAuth') => {
+    writeFileSync(join(dir, `${name}.ext`), `subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=${eku}\n`);
     sh(`openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ${name}.key -out ${name}.csr -subj /CN=${name}`);
     sh(`openssl x509 -req -in ${name}.csr -CA ${signer}.crt -CAkey ${signer}.key -CAcreateserial ` +
        `-days 2 -extfile ${name}.ext -out ${name}.crt`);
   };
   ca('ca'); ca('otherca'); leaf('server', 'ca'); leaf('rogue', 'otherca');
+  leaf('client', 'ca', 'clientAuth');
   const read = (f) => readFileSync(join(dir, f));
   return { dir, read };
 }
 
-function request(url, ca, body = '{}') {
+function request(url, ca, body = '{}', client) {
   return new Promise((resolve, reject) => {
-    const req = https.request(url, { method: 'POST', ca,
+    const req = https.request(url, { method: 'POST', ca, ...(client || {}),
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } },
     (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
     req.on('error', reject);
     req.end(body);
   });
+}
+
+function querySignature(secret, atmId, timestamp, nonce, path, body, query) {
+  const canonical = [atmId, timestamp, nonce, 'POST', requestTarget(path, query),
+    createHash('sha256').update(body).digest('hex')].join('\n');
+  return createHmac('sha256', secret).update(canonical).digest('hex');
 }
 
 test('TLS interne : serveur HTTPS cote nginx, backend https verifie par la CA', async () => {
@@ -159,6 +169,70 @@ test('TLS interne : serveur HTTPS cote nginx, backend https verifie par la CA', 
   } finally {
     rmSync(pki.dir, { recursive: true, force: true });
   }
+});
+
+test('mTLS interne : certificat client obligatoire et presente au backend', async () => {
+  const pki = makePki();
+  try {
+    let peer;
+    const backend = https.createServer({
+      cert: pki.read('server.crt'), key: pki.read('server.key'),
+      ca: pki.read('ca.crt'), requestCert: true, rejectUnauthorized: true,
+    }, (req, res) => {
+      peer = req.socket.getPeerCertificate();
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+    await new Promise((r) => backend.listen(0, '127.0.0.1', r)); servers.push(backend);
+    const origin = new URL(`https://localhost:${backend.address().port}`);
+    const signer = createServer({
+      atmId: ATM_ID, secret: SECRET, origin, maxBodyBytes: 1024 * 1024, timeoutMs: 2000,
+      backendCa: pki.read('ca.crt'),
+      tls: { cert: pki.read('server.crt'), key: pki.read('server.key'),
+        ca: pki.read('ca.crt'), requestCert: true, rejectUnauthorized: true },
+      client: { cert: pki.read('client.crt'), key: pki.read('client.key') },
+    });
+    await new Promise((r) => signer.listen(0, '127.0.0.1', r)); servers.push(signer);
+    const url = `https://localhost:${signer.address().port}/auth/challenge`;
+
+    // Un DAB sans certificat client est refuse des la poignee de main.
+    await assert.rejects(request(url, pki.read('ca.crt')));
+    assert.equal(peer, undefined);
+    // Avec le certificat client : accepte, et le backend recoit ce meme certificat.
+    assert.equal(await request(url, pki.read('ca.crt'), '{}',
+      { cert: pki.read('client.crt'), key: pki.read('client.key') }), 200);
+    assert.equal(peer.subject.CN, 'client');
+  } finally {
+    rmSync(pki.dir, { recursive: true, force: true });
+  }
+});
+
+test('query string is signed and relayed unchanged', async () => {
+  let seenPath;
+  const { signerOrigin } = await pair(async (req, res) => {
+    seenPath = req.url;
+    assert.equal(req.url, '/auth/challenge?x=1&y=%2F');
+    assert.equal(req.headers['x-atm-signature'], querySignature(
+      SECRET, ATM_ID, req.headers['x-atm-timestamp'], req.headers['x-atm-nonce'],
+      '/auth/challenge', Buffer.alloc(0), 'x=1&y=%2F'));
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{}');
+  });
+  const response = await fetch(`${signerOrigin}/auth/challenge?x=1&y=%2F`, {
+    method: 'POST', headers: { 'content-type': 'application/json',
+      'x-atm-signature': 'injected', 'x-atm-nonce': 'injected' },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(seenPath, '/auth/challenge?x=1&y=%2F');
+  // La query fait partie du texte signe : la changer change la signature.
+  assert.notEqual(querySignature(SECRET, ATM_ID, '1700000000', VECTOR_NONCE,
+    '/auth/challenge', Buffer.alloc(0), ''),
+  querySignature(SECRET, ATM_ID, '1700000000', VECTOR_NONCE,
+    '/auth/challenge', Buffer.alloc(0), 'x=1'));
+  // Cross-language vector: security/tests/test_atm_auth.py asserts the same value.
+  assert.equal(signRequest(SECRET, ATM_ID, '1700000000', VECTOR_NONCE,
+    '/auth/challenge', Buffer.alloc(0), 'x=1'),
+  'e5271329175acbfc965b8b1e9e6a44456ae1c170846c5ed513ed045df932215b');
 });
 
 test('multipart bytes and boundary are unchanged; injected headers are replaced', async () => {
@@ -208,8 +282,7 @@ test('only four exact POST paths reach the fixed backend', async () => {
     res.end(req.url);
   });
   const denied = [
-    ['/auth/challenge', 'GET'], ['/auth/challenge?next=http://evil', 'POST'],
-    ['/enroll', 'POST'], ['/auth/challenge/', 'POST'],
+    ['/auth/challenge', 'GET'], ['/enroll', 'POST'], ['/auth/challenge/', 'POST'],
     ['/%61uth/challenge', 'POST'],
   ];
   for (const [path, method] of denied) {

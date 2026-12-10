@@ -99,6 +99,22 @@ class RevokedToken(Base):
     )
 
 
+class UsedApproval(Base):
+    """Supervisor approval tokens already presented (E3-6: single use).
+
+    Only the token ``jti`` and its expiry are stored: no digest, no supervisor
+    id, so the row says nothing about the operation. The row is written in the
+    same transaction as the debit it authorised.
+    """
+
+    __tablename__ = "used_approvals"
+    jti: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    used_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+    )
+
+
 class UsedNonce(Base):
     """ATM request nonces already consumed (anti-replay), kept until they expire.
 

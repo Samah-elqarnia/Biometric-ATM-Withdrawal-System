@@ -149,6 +149,40 @@ def test_empty_body_is_signed_and_verified():
         _verify(nonce=nonce, signature=signature, body=b" ")
 
 
+def test_query_string_is_part_of_the_signature():
+    nonce = secrets.token_urlsafe(24)
+    signature = _sign(nonce=nonce, query="x=1")
+    with pytest.raises(AuthenticationError):
+        _verify(nonce=nonce, signature=signature, query="x=2")
+    with pytest.raises(AuthenticationError):
+        _verify(nonce=nonce, signature=signature)      # query removed after signing
+    with pytest.raises(AuthenticationError):
+        _verify(nonce=nonce, signature=signature, query="x=1&y=2")
+    assert _verify(nonce=nonce, signature=signature, query="x=1") == ATM
+
+
+def test_query_without_a_leading_question_mark_is_ignored_by_callers():
+    """The caller passes the raw query without '?': the code adds it itself."""
+    nonce = secrets.token_urlsafe(24)
+    with_path = _sign(nonce=nonce, query="x=1")
+    with pytest.raises(AuthenticationError):
+        _verify(nonce=nonce, signature=with_path, query="?x=1")
+
+
+def test_newline_in_the_query_is_refused():
+    with pytest.raises(AuthenticationError):
+        _sign(query="x=1\nHost: evil")
+
+
+def test_query_signature_vector_matches_the_signer():
+    """Cross-language vector: signer.test.js asserts the same value."""
+    assert sign_request(
+        "demo-atm-secret-0123456789abcdef0123456789abcdef",
+        "55555555-5555-4555-8555-555555555555", "1700000000",
+        "0123456789abcdef0123456789abcdef", "POST", "/auth/challenge", b"", "x=1",
+    ) == "e5271329175acbfc965b8b1e9e6a44456ae1c170846c5ed513ed045df932215b"
+
+
 def test_old_format_signature_without_body_hash_is_refused():
     nonce = secrets.token_urlsafe(24)
     old = "\n".join([ATM, str(NOW), nonce, "POST", "/withdrawals/authorize"])

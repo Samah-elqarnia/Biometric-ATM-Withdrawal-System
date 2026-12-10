@@ -67,15 +67,19 @@ le secret du DAB (`ATM_KEYS[atm_id]`). Les champs sont séparés par un **saut d
 porte directement sur le texte
 
 ```text
-<atm_id>\n<timestamp>\n<nonce>\n<MÉTHODE en majuscules>\n<chemin sans chaîne de requête>\n<SHA-256 hexadécimal du corps brut>
+<atm_id>\n<timestamp>\n<nonce>\n<MÉTHODE en majuscules>\n<chemin[?chaîne de requête]>\n<SHA-256 hexadécimal du corps brut>
 ```
 
 Le dernier champ est le SHA-256 (hexadécimal minuscule) des octets exacts du corps de la
 requête ; un corps vide donne `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
 (E3-5). Une signature calculée sans empreinte du corps (ancien format à cinq champs) est
-refusée, sans compatibilité ascendante. La chaîne de requête n'est pas signée : elle est
-refusée en amont par nginx et par le signer. Le corps modifié après signature, ou une
-signature rejouée, donnent `401 authentication_failed` / `409 replay_detected`.
+refusée, sans compatibilité ascendante. La cinquième ligne est la **cible exacte** de la
+requête : le chemin seul, ou `chemin?chaîne` si une chaîne de requête est présente (le `?`
+n'apparaît que dans ce cas, donc une requête sans query garde la signature historique). La
+chaîne de requête est donc signée : nginx et le signer la transmettent telle quelle, et
+l'ajouter ou la modifier après signature donne `401 authentication_failed`. Le corps modifié
+après signature, ou une signature rejouée, donnent `401 authentication_failed` /
+`409 replay_detected`.
 
 **2. Transaction** (`X-Transaction-Signature`, `security/transaction_security/transaction_integrity.py`) :
 on construit le texte `withdrawal` suivi des champs **triés par nom**, au format
@@ -137,11 +141,11 @@ et `deploy/atm-signer/signer.test.js` (Node).
 | `POST /auth/approval` | `{client_id,account_id,amount,idempotency_key,cnie_checked}` | `{approval_token,operation_digest,expires_in}` | superviseur |
 | `POST /auth/totp/verify` | `{session_id,code}` | `{session_id,verified}` | DAB + session vérifiée |
 | `POST /enroll` | multipart: `first_name,last_name,cnie,phone,email,consent,face_image,fingerprint_image` | 201 `{status,message,client_id,totp_uri}` | agent |
-| `POST /auth/challenge` | `{identifier,amount}` | `{challenge_id,nonce,client_id,account_id,amount,expires_at}` | DAB authentifié |
+| `POST /auth/challenge` | `{identifier,amount}` | `{challenge_id,nonce,client_id,account_id,amount,expires_at}` | DAB authentifié ; le solde et le plafond sont contrôlés ici (`409 insufficient_balance` / `daily_limit_exceeded`), avant toute biométrie |
 | `POST /verify` | multipart: `client_id,challenge_id,face_image,fingerprint_image` | `{verification_id,decision,totp_required}` | DAB + défi |
 | `POST /withdrawals/authorize` | `{session_id,challenge_id,client_id,account_id,amount,idempotency_key}` | `{transaction_id,status,amount}` | DAB + signature de transaction + session |
-| `POST /withdrawals/alternative` | `{client_id,account_id,amount,idempotency_key,cnie_checked}` | `{transaction_id,status,amount}` | agent (strict) + approbation superviseur liée |
-| `GET /clients?limit=&offset=`, `GET /clients/{id}` | — (`limit` 1-200 facultatif, sans limite par défaut ; `offset` ≥ 0) | identité, consentement, statut + `account_id,account_number,account_status,balance,daily_limit,template_id,template_status` (`null` sans compte/gabarit ; montants en chaîne `"1500.00"`) ; **aucun gabarit, nonce ni `subject_id`** | agent, superviseur |
+| `POST /withdrawals/alternative` | `{client_id,account_id,amount,idempotency_key,cnie_checked,motif?}` (`motif` facultatif, 200 car. max., journalisé, hors empreinte d'approbation) | `{transaction_id,status,amount}` | agent (strict) + approbation superviseur liée et **à usage unique** (`403 approval_reused` à la seconde présentation) |
+| `GET /clients?limit=&offset=`, `GET /clients/{id}` | — (`limit` 1-200 facultatif, sans limite par défaut ; `offset` ≥ 0) | identité, consentement, statut + `account_id,account_number,account_status,balance,daily_limit,template_id,template_status` (`null` sans compte/gabarit ; montants en chaîne `"1500.00"` ; dates ISO 8601 UTC terminées par `Z`) ; **la liste masque `cnie`, `phone` et `email`** (`******01`, `*******00`, `f***@example.test`), le détail les rend en clair ; **aucun gabarit, nonce ni `subject_id`** | agent, superviseur |
 | `GET /clients/{id}/transactions?limit=&offset=` | — (`limit` 1-200, défaut 50 ; `offset` ≥ 0) | `[{id,amount,type,status,atm_id,created_at}]`, du plus récent au plus ancien ; 404 si client inconnu | agent, superviseur |
 | `POST /accounts/{id}/suspend`, `/reactivate` | — | `{status}` | superviseur |
 | `PUT /templates/{id}` | multipart: `face_image,fingerprint_image` | `{status:"updated"}` | superviseur |
@@ -150,6 +154,7 @@ et `deploy/atm-signer/signer.test.js` (Node).
 | `GET /audit/events?limit=&offset=` | — | événements signés, ordre d'append | **auditeur** |
 | `GET /audit/integrity` | — | `{valid,checked,broken_event_id,reason}` ; 503 `security_misconfigured` sans `AUDIT_HMAC_KEY` | **auditeur** |
 | `GET /metrics` | — | évaluation synthétique hors production | admin, `ENABLE_EVALUATION_METRICS=1` |
+| `GET /metrics/real` | — | résultats réels publiés (`biometrics/evaluation/results/metrics_real.json`) : `face` et `fingerprint` seulement, `fusion.measured=false` avec les bornes de la décision ET | admin, `ENABLE_EVALUATION_METRICS=1` |
 | `POST /identify` | multipart: `face_image,fingerprint_image` (comme `/verify`, sans `client_id`) | 200 `{pseudonym,score}` (pseudonyme `subject_id` et score fusionné, rien d'autre, jamais de liste) ; 404 `no_match` si aucun gabarit actif n'atteint les seuils existants (visage, empreinte, fusion), quel que soit le nombre de candidats ; 429 `rate_limited` + `Retry-After` (5/min par utilisateur) ; **désactivée par défaut** : sans `ENABLE_IDENTIFICATION=1` toute requête reçoit 404 `not_found` « Route not found » (avant l'authentification, comme un chemin inconnu) ; jamais relayée côté DAB (`/api/atm/identify` : 404) ; audit `identify_attempt` / `identify_match` sans donnée personnelle ni biométrique ; risque : voir `security/README.md` | **superviseur** |
 | `GET /admin/status` | — | état technique en lecture seule : `{version,thresholds{face,fingerprint,fusion,fusion_weight},rate_limits{login_max_attempts,login_window_seconds},features{ENABLE_IDENTIFICATION,FACE_DETECTION("off"/"required"/"invalid")},database("ok"/"ko"),counts{active_clients,active_templates}}` ; ni secret, ni donnée personnelle, ni identifiant ; non relayé côté DAB | admin |
 
@@ -274,8 +279,8 @@ renommés, le frontend doit les comparer tels quels.
 | Biométrie (étudiant 1, inchangés) | `MODEL_ERROR`, `INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `MULTIPLE_FACES` (L1 : ces deux-là seulement si `FACE_DETECTION=required`), `FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE` (422) |
 | Clients et enrôlement | `client_not_found` (404), `client_not_active` (403), `consent_required`, `cnie_required` (422), `cnie_already_enrolled` (409), `image_too_large` (413), `empty_image` (422), `server_misconfigured` (500, `DEMO_INITIAL_BALANCE` ou `CLIENT_*` invalide ; message générique « Server misconfiguration », la variable n'est nommée que dans le journal du serveur) |
 | Comptes et gabarits | `account_not_found`, `template_not_found` (404), `account_not_active`, `no_active_template` (403), `client_revoked` (409) |
-| Défi, session, DAB | `fallback_required` (429, avec `Retry-After`), `challenge_not_found`, `session_not_found` (404), `atm_not_active`, `challenge_binding_mismatch`, `totp_not_enrolled` (403), `challenge_used_or_expired`, `session_used_or_expired` (409) |
-| Retraits | `invalid_amount` (422), `insufficient_balance`, `daily_limit_exceeded`, `idempotency_key_reused`, `transaction_already_executed` (409), `transaction_binding_mismatch`, `supervisor_approval_required`, `separate_roles_required` (403) |
+| Défi, session, DAB | `fallback_required` (429, avec `Retry-After`), `challenge_not_found`, `session_not_found` (404), `atm_not_active`, `challenge_binding_mismatch`, `totp_not_enrolled`, `totp_invalid` (code TOTP faux, distinct d'une signature DAB refusée) (403/401), `challenge_used_or_expired`, `session_used_or_expired` (409) |
+| Retraits | `invalid_amount` (422), `insufficient_balance`, `daily_limit_exceeded`, `idempotency_key_reused`, `transaction_already_executed` (409), `transaction_binding_mismatch`, `supervisor_approval_required`, `separate_roles_required`, `approval_mismatch` (jeton d'approbation lié à une autre opération), `approval_reused` (jeton déjà consommé) (403) |
 | Divers | `no_match` (404, `/identify`), `metrics_unavailable` (404), `validation_error` (422), `not_found` (404), `method_not_allowed` (405), `internal_error` (500) |
 | Repli par statut (message inconnu) | `bad_request` 400, `authentication_failed` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, `conflict` 409, `payload_too_large` 413, `unsupported_media_type` 415, `invalid_request` 422, `rate_limited` 429, `internal_error` 500, `service_unavailable` 503, sinon `http_<statut>` |
 

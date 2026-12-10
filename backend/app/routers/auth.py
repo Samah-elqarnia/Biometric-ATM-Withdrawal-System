@@ -213,6 +213,13 @@ def totp_verify(
         if locked is not None:
             raise locked from exc
         db.commit()
+        if exc.code == "authentication_failed":
+            # P2-006: a wrong code has its own code; it can no longer be confused
+            # with a refused ATM signature (both were 401 authentication_failed).
+            raise HTTPException(
+                401, {"code": "totp_invalid", "message": "Invalid TOTP code"},
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from exc
         raise http_error(exc, authenticate=True) from exc
     secret_row.last_used_step = step
     session.totp_verified = True
