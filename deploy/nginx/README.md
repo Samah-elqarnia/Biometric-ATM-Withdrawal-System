@@ -99,7 +99,7 @@ Rechargement d'une route React (`/agency/clients`, `/atm/resultat`) : `index.htm
 
 ## Limites, delais, journaux
 
-- Corps : 22 Mio (= limite du signer) sur `/api/atm/verify`, `/api/enroll`, `PUT /api/templates/*` ;
+- Corps : 22 Mio (= limite du signer) sur `/api/atm/verify`, `/api/enroll`, `/api/identify`, `PUT /api/templates/*` ;
   1 Mio ailleurs. Au-dessus : 413 JSON.
 - Erreurs 431/400 de nginx sur des en-tetes trop gros : reponse nginx sans corps JSON garanti (documente, non corrige). Les URI ou Host invalides donnent un 400 JSON (`/_e400`, URI interne).
 - Delais : en-tetes 10 s, corps 30 s (entre deux lectures), envoi 30 s, connexion amont 5 s,

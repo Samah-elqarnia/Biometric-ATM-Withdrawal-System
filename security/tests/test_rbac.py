@@ -22,6 +22,10 @@ def test_supervisor_auditor_and_admin_hold_their_extra_permissions():
     assert has_permission(Role.ADMIN, Permission.VIEW_METRICS)
     assert has_permission(Role.ADMIN, Permission.VIEW_CONFIG)
     assert not has_permission(Role.SUPERVISOR, Permission.VIEW_CONFIG)
+    # S-039: 1:N identification is held by the supervisor only.
+    assert has_permission(Role.SUPERVISOR, Permission.IDENTIFY_SUBJECT)
+    for other in (Role.AGENT, Role.AUDITOR, Role.ADMIN):
+        assert not has_permission(other, Permission.IDENTIFY_SUBJECT)
 
 
 def test_unknown_role_has_no_permission_and_is_rejected():
@@ -41,7 +45,7 @@ EXPECTED = {
     Role.AGENT: {Permission.ENROLL_CLIENT, Permission.VIEW_CLIENTS, Permission.EXECUTE_ALTERNATIVE},
     Role.SUPERVISOR: {
         Permission.ENROLL_CLIENT, Permission.VIEW_CLIENTS, Permission.MANAGE_TEMPLATES,
-        Permission.SUSPEND_ACCOUNT, Permission.ISSUE_APPROVAL,
+        Permission.SUSPEND_ACCOUNT, Permission.ISSUE_APPROVAL, Permission.IDENTIFY_SUBJECT,
     },
     Role.AUDITOR: {Permission.VIEW_AUDIT},
     Role.ADMIN: {Permission.VIEW_METRICS, Permission.VIEW_CONFIG},
