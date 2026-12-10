@@ -35,7 +35,7 @@ refus a lieu à la première opération qui en a besoin.
 | Rôle | Permissions (`security/authorization/roles.py`) | Routes |
 |---|---|---|
 | `agent` | `enroll_client`, `view_clients`, `execute_alternative` | `/enroll`, `/clients*`, `/withdrawals/alternative` (exécution, avec l'approbation d'un superviseur) |
-| `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval` | `/enroll`, `/clients*`, `/accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `/auth/approval` |
+| `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval`, `identify_subject` | `/enroll`, `/clients*`, `/accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `/auth/approval`, `POST /identify` (désactivée par défaut, `ENABLE_IDENTIFICATION`) |
 | `auditor` | `view_audit` | `/audit/events`, `/audit/integrity` **uniquement** |
 | `admin` | `view_metrics`, `view_config` | `/metrics`, `/admin/status` **uniquement** (aucun accès aux clients, aux gabarits ni au journal) |
 | tout rôle du personnel | — (jeton valide seulement) | `GET /auth/me`, `POST /auth/logout` (E3-6 : la session de l'appelant ; seules exceptions, explicites, au test de dérive) |
@@ -160,6 +160,33 @@ Correspondance avec les fichiers demandés par la répartition du travail :
 
 Les tests fixent eux-mêmes des clés jetables (voir `security/tests/conftest.py`) ;
 le chiffrement réel est exercé, aucun mode « test-only » n'existe plus.
+
+## Identification 1:N (S-039 / R-081) : risque et drapeau
+
+`POST /identify` cherche, parmi tous les gabarits actifs, à qui appartiennent un
+visage et une empreinte. C'est l'opération la plus intrusive du système : une
+vérification 1:1 confirme une identité déclarée, l'identification 1:N en **découvre**
+une, ce qui permet de reconnaître une personne à son insu (surveillance, pistage) et
+multiplie les faux positifs avec la taille de la base. Elle n'est donc **désactivée par
+défaut** (`ENABLE_IDENTIFICATION=0`) et ne doit être activée qu'après une analyse
+d'impact (finalité, base légale, minimisation) :
+
+- désactivée, la route répond 404 `not_found` à tout le monde (même corps que nginx
+  pour un chemin inconnu), avant l'authentification : son existence n'est pas révélée
+  (convention du dépôt pour une route absente) ;
+- activée, réservée au rôle `supervisor` (permission `identify_subject`), jamais
+  relayée côté DAB (nginx : `/api/atm/identify` renvoie 404), limitée à 5 requêtes par
+  minute et par utilisateur (429 + `Retry-After`, compteur en base) ;
+- mêmes seuils et même fusion que la vérification (aucun seuil spécifique) ; tous les
+  candidats sont toujours évalués (pas de sortie anticipée) et le seul résultat est le
+  meilleur candidat accepté, sous forme de pseudonyme et de score fusionné, sinon 404
+  `no_match` identique quel que soit le nombre de candidats ; jamais de liste classée ;
+- les clients `revoked` et `deleted` ne sont jamais appariés ; les clients `suspended` le sont
+  (le personnel peut ainsi retrouver un sujet connu, la suspension ne concernant que les retraits) ;
+- journal `identify_attempt` (acteur seul) et `identify_match` (acteur + pseudonyme dans
+  `detail`) : ni nom, ni CNIE, ni donnée biométrique. Le pseudonyme n'est volontairement
+  pas écrit dans `subject_id` du journal, qui ne contient que des `client_id` ;
+- le score exposé est réservé au superviseur ; il ne doit pas être affiché au client.
 
 ## Limites assumées
 

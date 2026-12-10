@@ -10,7 +10,7 @@ répond 503 « sécurité non intégrée » : l'authentification est réelle et
 | Rôle | Permissions (`security/authorization/roles.py`) | Routes |
 |---|---|---|
 | `agent` | `enroll_client`, `view_clients`, `execute_alternative` | `/enroll`, `/clients*`, `/withdrawals/alternative` (exécution, avec l'approbation d'un superviseur) |
-| `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval` | `/enroll`, `/clients*`, `/accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `/auth/approval` |
+| `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval`, `identify_subject` | `/enroll`, `/clients*`, `/accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `/auth/approval`, `POST /identify` (désactivée par défaut, `ENABLE_IDENTIFICATION`) |
 | `auditor` | `view_audit` | `/audit/events`, `/audit/integrity` **uniquement** |
 | `admin` | `view_metrics`, `view_config` | `/metrics`, `/admin/status` **uniquement** (aucun accès aux clients, aux gabarits ni au journal) |
 | tout rôle du personnel | — (jeton valide seulement) | `GET /auth/me`, `POST /auth/logout` (E3-6 : la session de l'appelant ; seules exceptions, explicites, au test de dérive) |
@@ -150,6 +150,7 @@ et `deploy/atm-signer/signer.test.js` (Node).
 | `GET /audit/events?limit=&offset=` | — | événements signés, ordre d'append | **auditeur** |
 | `GET /audit/integrity` | — | `{valid,checked,broken_event_id,reason}` ; 503 `security_misconfigured` sans `AUDIT_HMAC_KEY` | **auditeur** |
 | `GET /metrics` | — | évaluation synthétique hors production | admin, `ENABLE_EVALUATION_METRICS=1` |
+| `POST /identify` | multipart: `face_image,fingerprint_image` (comme `/verify`, sans `client_id`) | 200 `{pseudonym,score}` (pseudonyme `subject_id` et score fusionné, rien d'autre, jamais de liste) ; 404 `no_match` si aucun gabarit actif n'atteint les seuils existants (visage, empreinte, fusion), quel que soit le nombre de candidats ; 429 `rate_limited` + `Retry-After` (5/min par utilisateur) ; **désactivée par défaut** : sans `ENABLE_IDENTIFICATION=1` toute requête reçoit 404 `not_found` « Route not found » (avant l'authentification, comme un chemin inconnu) ; jamais relayée côté DAB (`/api/atm/identify` : 404) ; audit `identify_attempt` / `identify_match` sans donnée personnelle ni biométrique ; risque : voir `security/README.md` | **superviseur** |
 | `GET /admin/status` | — | état technique en lecture seule : `{version,thresholds{face,fingerprint,fusion,fusion_weight},rate_limits{login_max_attempts,login_window_seconds},features{ENABLE_IDENTIFICATION},database("ok"/"ko"),counts{active_clients,active_templates}}` ; ni secret, ni donnée personnelle, ni identifiant ; non relayé côté DAB | admin |
 
 `totp_uri` n'est renvoyé **qu'une fois**, à l'enrôlement ; le secret est stocké
@@ -265,13 +266,13 @@ renommés, le frontend doit les comparer tels quels.
 
 | Origine | Codes |
 |---|---|
-| Sécurité (étudiant 3, inchangés) | `authentication_failed` (401), `authorization_failed` (403), `replay_detected` (409), `integrity_failure` (422), `rate_limited` (429), `security_misconfigured` (503, message toujours « Security service is not configured » : la variable manquante n'est écrite que dans les journaux du serveur, E3-7), `security_error` (400), `totp_required` (403), `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY` (422) |
+| Sécurité (étudiant 3, inchangés) | `authentication_failed` (401), `authorization_failed` (403), `replay_detected` (409), `integrity_failure` (422), `rate_limited` (429, aussi `/identify`), `security_misconfigured` (503, message toujours « Security service is not configured » : la variable manquante n'est écrite que dans les journaux du serveur, E3-7), `security_error` (400), `totp_required` (403), `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY` (422) |
 | Biométrie (étudiant 1, inchangés) | `MODEL_ERROR`, `INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE` (422) |
 | Clients et enrôlement | `client_not_found` (404), `client_not_active` (403), `consent_required`, `cnie_required` (422), `cnie_already_enrolled` (409), `image_too_large` (413), `empty_image` (422), `server_misconfigured` (500, `DEMO_INITIAL_BALANCE` ou `CLIENT_*` invalide ; message générique « Server misconfiguration », la variable n'est nommée que dans le journal du serveur) |
 | Comptes et gabarits | `account_not_found`, `template_not_found` (404), `account_not_active`, `no_active_template` (403), `client_revoked` (409) |
 | Défi, session, DAB | `fallback_required` (429, avec `Retry-After`), `challenge_not_found`, `session_not_found` (404), `atm_not_active`, `challenge_binding_mismatch`, `totp_not_enrolled` (403), `challenge_used_or_expired`, `session_used_or_expired` (409) |
 | Retraits | `invalid_amount` (422), `insufficient_balance`, `daily_limit_exceeded`, `idempotency_key_reused`, `transaction_already_executed` (409), `transaction_binding_mismatch`, `supervisor_approval_required`, `separate_roles_required` (403) |
-| Divers | `metrics_unavailable` (404), `validation_error` (422), `not_found` (404), `method_not_allowed` (405), `internal_error` (500) |
+| Divers | `no_match` (404, `/identify`), `metrics_unavailable` (404), `validation_error` (422), `not_found` (404), `method_not_allowed` (405), `internal_error` (500) |
 | Repli par statut (message inconnu) | `bad_request` 400, `authentication_failed` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, `conflict` 409, `payload_too_large` 413, `unsupported_media_type` 415, `invalid_request` 422, `rate_limited` 429, `internal_error` 500, `service_unavailable` 503, sinon `http_<statut>` |
 
 ## Limite d'essais biométriques par client

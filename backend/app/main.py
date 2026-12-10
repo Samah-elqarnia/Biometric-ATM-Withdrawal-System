@@ -5,8 +5,8 @@ from backend.app.cors import install_cors
 from backend.app.raw_body import RawBodyRecorder
 from backend.app.errors import install_error_handlers
 from backend.app.routers import (
-    accounts, admin, audit, auth, clients, enrollment, metrics, templates, verification,
-    withdrawals,
+    accounts, admin, audit, auth, clients, enrollment, identification, metrics, templates,
+    verification, withdrawals,
 )
 
 
@@ -28,7 +28,7 @@ def create_app(state_session_factory=None) -> FastAPI:
     for router in (
         enrollment.router, verification.router, withdrawals.router, auth.router,
         clients.router, accounts.router, templates.router, audit.router, metrics.router,
-        admin.router,
+        admin.router, identification.router,
     ):
         application.include_router(router)
     return application

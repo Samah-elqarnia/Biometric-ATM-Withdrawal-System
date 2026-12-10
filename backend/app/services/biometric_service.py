@@ -101,3 +101,32 @@ def verify(
         raise HTTPException(422, {"code": exc.code, "message": str(exc)}) from exc
     # Scores must never be returned to the browser.
     return result["decision"] == "accepted"
+
+
+def identify(
+    face: bytes,
+    fingerprint: bytes,
+    candidates: list[BiometricTemplate],
+    cipher: TemplateCipher,
+) -> tuple[str, float] | None:
+    """1:N identification: best accepted candidate as ``(subject_id, fused_score)``.
+
+    Every candidate goes through the same fusion and decision as the 1:1 verification
+    (``verify_biometrics``: face, fingerprint and fused thresholds). Every candidate is
+    always scored (no early exit), so the duration does not reveal where a match sits.
+    A template that fails its integrity check is skipped: it must not disclose
+    anything about the gallery. A ranked list is never built.
+    """
+    best: tuple[str, float] | None = None
+    for template in candidates:
+        try:
+            enrolled_face, enrolled_fingerprint = _decrypt_template(template, cipher)
+        except HTTPException:
+            continue
+        try:
+            result = verify_biometrics(face, fingerprint, enrolled_face, enrolled_fingerprint)
+        except BiometricError as exc:
+            raise HTTPException(422, {"code": exc.code, "message": str(exc)}) from exc
+        if result["decision"] == "accepted" and (best is None or result["final_score"] > best[1]):
+            best = (template.subject_id, result["final_score"])
+    return best

@@ -252,7 +252,7 @@ class DbRateLimiter:
 def install_persistent_stores(session_factory: SessionFactory) -> None:
     """Replace the in-memory nonce store and limiters of the backend by DB ones."""
     from backend.app import security_boundary
-    from backend.app.routers import auth
+    from backend.app.routers import auth, identification
     from security.config import (
         atm_nonce_ttl_seconds, login_max_attempts, login_window_seconds,
     )
@@ -267,3 +267,7 @@ def install_persistent_stores(session_factory: SessionFactory) -> None:
         session_factory, name="login_ip", limit=login_max_attempts() * 4, window_seconds=window)
     auth.TOTP_LIMITER = DbRateLimiter(
         session_factory, name="totp", limit=5, window_seconds=60)
+    identification.IDENTIFY_LIMITER = DbRateLimiter(
+        session_factory, name="identify",
+        limit=identification.IDENTIFY_MAX_PER_WINDOW,
+        window_seconds=identification.IDENTIFY_WINDOW_SECONDS)

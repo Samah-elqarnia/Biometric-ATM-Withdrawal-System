@@ -191,6 +191,11 @@ for spec in "POST /api/auth/logout" "GET /api/auth/me" "POST /api/auth/approval"
     ok "$spec atteint le backend (401 authentication_failed + WWW-Authenticate du backend)"
   else bad "$spec : attendu 401 authentication_failed du backend, obtenu $code $(head -c 120 "$TMP/b")"; fi
 done
+# S-039 : /api/identify est relayee au backend pour le personnel (jamais cote DAB). Le backend la
+# desactive par defaut (ENABLE_IDENTIFICATION=0 -> 404 not_found ; active -> 401 sans jeton).
+code="$(c -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/identify")"
+if [ "$code" = 404 ] || [ "$code" = 401 ]; then ok "POST /api/identify atteint le backend ($code : desactivee ou 401 sans jeton)"
+else bad "POST /api/identify : attendu 404 (desactivee) ou 401 (activee), obtenu $code"; fi
 eq "POST /api/auth/login corps vide : 422 du backend" 422 "$(c -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/auth/login")"
 c -X POST -H 'Content-Type: application/json' -d "{\"username\":\"agent1\",\"password\":\"$STAFF_PASSWORD\"}" "$BASE/api/auth/login" >/dev/null
 TOKEN2="$(jget "$TMP/b" "d['access_token']")"
@@ -238,6 +243,7 @@ has "  Allow: POST" "^allow: POST" "$TMP/h"
 eq "  code JSON" method_not_allowed "$(jget "$TMP/b" "d['detail']['code']")"
 eq "GET /api/atm/clients : 404" 404 "$(c "$BASE/api/atm/clients")"
 eq "GET /api/atm/admin/status : 404 (jamais relaye cote DAB)" 404 "$(c "$BASE/api/atm/admin/status")"
+eq "POST /api/atm/identify : 404 (identification 1:N jamais relayee cote DAB)" 404 "$(c -X POST "$BASE/api/atm/identify")"
 eq "POST /api/atm/clients : 404" 404 "$(c -X POST "$BASE/api/atm/clients")"
 eq "POST /api/atm/auth/challenge/ (barre finale) : 404" 404 "$(c -X POST "$BASE/api/atm/auth/challenge/")"
 eq "POST /api/atm/auth/login (route personnel) : 404" 404 "$(c -X POST -d '{}' "$BASE/api/atm/auth/login")"

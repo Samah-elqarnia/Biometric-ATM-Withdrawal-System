@@ -15,3 +15,4 @@ class Permission(str, Enum):
     EXECUTE_ALTERNATIVE = "execute_alternative"
     VIEW_METRICS = "view_metrics"
     VIEW_CONFIG = "view_config"
+    IDENTIFY_SUBJECT = "identify_subject"
