@@ -82,7 +82,7 @@ backend, refus, secours, audit, isolation réseau) :
 deploy/compose-smoke.sh
 ```
 
-Résultat observé pour ce document : code de retour 0, « 74 réussi(s), 0 échec(s) ».
+Le script affiche en fin d'exécution le nombre de contrôles réussis et échoués ; il retourne 0 si aucun n'échoue. Le total a augmenté depuis la première rédaction de ce document (74 contrôles à l'époque) : relancer le script pour obtenir le chiffre courant.
 
 ## 4. Données fictives et URL
 
