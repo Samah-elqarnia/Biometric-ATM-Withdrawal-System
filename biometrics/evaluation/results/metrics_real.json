@@ -1,0 +1,116 @@
+{
+  "status": "real_datasets_single_modality",
+  "executed_at": "2026-12-10T22:29:44+00:00",
+  "model_version": "demo-v1",
+  "method": "Threshold chosen on the validation identities (minimise FAR+FRR), then frozen and applied to disjoint test identities. Real images only, one modality per protocol.",
+  "face": {
+    "dataset": {
+      "name": "Olivetti Faces (AT&T)",
+      "source": "data/raw/olivetti.mat",
+      "license": "historical academic face set; publication rights unchecked",
+      "image_size": "64x64 grey"
+    },
+    "protocol": {
+      "identities": {
+        "validation": 20,
+        "test": 20
+      },
+      "captures_per_identity": 3,
+      "genuine_trials": "capture 0 (enrolment) vs captures 1..2, same subject",
+      "impostor_trials": "300 draws, distinct subjects, seeds 2026/2027",
+      "split": "subject-level, disjoint"
+    },
+    "validation": {
+      "genuine_trials": 40,
+      "genuine_acquired": 40,
+      "impostor_trials": 300,
+      "impostor_acquired": 300,
+      "quality_rejected_genuine": 0,
+      "quality_rejected_impostor": 0,
+      "far": 0.04,
+      "frr": 0.09999999999999998,
+      "frr_including_fta": 0.09999999999999998,
+      "far_over_all_probes": 0.04,
+      "threshold": 0.8913,
+      "eer": 0.1
+    },
+    "test": {
+      "genuine_trials": 40,
+      "genuine_acquired": 40,
+      "impostor_trials": 300,
+      "impostor_acquired": 300,
+      "quality_rejected_genuine": 0,
+      "quality_rejected_impostor": 0,
+      "far": 0.04,
+      "frr": 0.15000000000000002,
+      "frr_including_fta": 0.15000000000000002,
+      "far_over_all_probes": 0.04,
+      "threshold": 0.8913,
+      "eer": 0.13666666666666666
+    }
+  },
+  "fingerprint": {
+    "dataset": {
+      "name": "SOCOFing (left index finger, Real + Altered-Easy)",
+      "source": "data/raw/socofing.zip",
+      "license": "unchecked: the cited repository ships no license file",
+      "alteration_preference": [
+        "CR",
+        "Zcut",
+        "Obl"
+      ]
+    },
+    "protocol": {
+      "identities": {
+        "validation": 100,
+        "test": 100
+      },
+      "genuine_trials": "real capture vs Altered-Easy capture of the same subject and finger",
+      "impostor_trials": "300 draws, distinct subjects, seeds 2026/2027",
+      "split": "subject-level, disjoint",
+      "quality_control": "a probe refused by the ridge quality check counts as not acquired and as a rejection (never dropped)"
+    },
+    "validation": {
+      "genuine_trials": 100,
+      "genuine_acquired": 94,
+      "impostor_trials": 300,
+      "impostor_acquired": 271,
+      "quality_rejected_genuine": 6,
+      "quality_rejected_impostor": 29,
+      "far": 0.01845018450184502,
+      "frr": 0.05319148936170215,
+      "frr_including_fta": 0.10999999999999999,
+      "far_over_all_probes": 0.016666666666666666,
+      "threshold": 0.9728,
+      "eer": 0.04255319148936167
+    },
+    "test": {
+      "genuine_trials": 100,
+      "genuine_acquired": 96,
+      "impostor_trials": 300,
+      "impostor_acquired": 285,
+      "quality_rejected_genuine": 4,
+      "quality_rejected_impostor": 15,
+      "far": 0.014035087719298246,
+      "frr": 0.0625,
+      "frr_including_fta": 0.09999999999999998,
+      "far_over_all_probes": 0.013333333333333334,
+      "threshold": 0.9728,
+      "eer": 0.04166666666666661
+    }
+  },
+  "fusion": {
+    "measured": false,
+    "reason": "No public dataset gives a face and a fingerprint of the same person. Pairing Olivetti with SOCOFing would compare different people and produce a meaningless fused score.",
+    "statement": "The decision is face AND fingerprint AND fused score, so FAR_fusion <= min(FAR_face, FAR_fingerprint) and FRR_fusion >= max(FRR_face, FRR_fingerprint).",
+    "far_upper_bound": 0.014035087719298246,
+    "frr_lower_bound": 0.15000000000000002
+  },
+  "limitations": [
+    "Small academic sets: 40 Olivetti subjects, 200 SOCOFing subjects; confidence intervals are wide and not reported.",
+    "SOCOFing genuine trials use an Altered-Easy capture, not a second live acquisition: this is harder than a real re-touch but not identical.",
+    "Olivetti images are 64x64 grey: low resolution depresses every face metric.",
+    "No liveness detection: photo, screen replay and fake finger are not tested.",
+    "Licences unchecked for publication; never commit the images."
+  ]
+}

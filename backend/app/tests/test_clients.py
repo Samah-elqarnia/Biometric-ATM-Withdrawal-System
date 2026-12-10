@@ -53,8 +53,18 @@ def test_client_file_exposes_account_and_template_ids(context, enrolled):
     assert body["daily_limit"] == "700.00"
     assert body["template_id"] == template.id
     assert body["template_status"] == "active"
+    # P2-001: the list masks the direct identifiers; the detail keeps them.
     listed = http.get("/clients").json()
-    assert listed == [body]
+    assert len(listed) == 1
+    masked = listed[0]
+    assert masked["id"] == body["id"]
+    assert masked["cnie"] == "******01"
+    assert masked["phone"] == "*******00"
+    assert masked["email"] == "f***@example.test"
+    assert body["cnie"] == "TEST-101" and body["email"] == "fake@example.test"
+    # P2-002: dates are ISO 8601 in UTC, with an explicit Z.
+    assert body["created_at"].endswith("Z") and body["consent_at"].endswith("Z")
+    assert masked["account_id"] == body["account_id"] and masked["balance"] == body["balance"]
     # The ids returned are the ones the lifecycle routes expect.
     app.dependency_overrides[get_actor] = lambda: Actor(id="sup", role="supervisor")
     assert http.post(f"/accounts/{body['account_id']}/suspend").status_code == 200

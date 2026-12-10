@@ -1,5 +1,7 @@
 """R-105: three consecutive TOTP failures lock the verification session."""
 
+from decimal import Decimal
+
 import pytest
 from sqlalchemy import select
 
@@ -18,6 +20,9 @@ def fresh_limiter(monkeypatch):
 
 
 def _session(context, enrolled):
+    # E2-10: a 1000.00 challenge needs a daily limit of at least 1000.00.
+    enrolled["account"].daily_limit = Decimal("2000.00")
+    context["db"].commit()
     issued = challenge(context, enrolled, "1000.00")
     result = verify(context, enrolled, issued)
     assert result.json()["totp_required"] is True

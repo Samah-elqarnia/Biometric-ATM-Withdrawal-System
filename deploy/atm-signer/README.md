@@ -19,9 +19,14 @@ Variables obligatoires :
 TLS interne (R-101), facultatif hors Compose, fourni par `docker-compose.yml` :
 
 - `ATM_BACKEND_CA_FILE` : AC interne qui approuve le certificat du backend (origine `https`
-  uniquement) ; le certificat (chaîne et nom) est toujours vérifié, TLS 1.2 minimum ;
+  uniquement) et, en mTLS, le certificat client de nginx ; le certificat (chaîne et nom) est
+  toujours vérifié, TLS 1.2 minimum ;
 - `ATM_SIGNER_TLS_CERT` et `ATM_SIGNER_TLS_KEY` (ensemble) : le signer sert alors en HTTPS
-  vers nginx (SAN `atm-signer`) ; sans eux il sert en HTTP (tests unitaires, développement local).
+  vers nginx (SAN `atm-signer`) et **exige** un certificat client signé par l'AC interne
+  (`requestCert` + `rejectUnauthorized`) ; sans eux il sert en HTTP (tests unitaires,
+  développement local) ;
+- `ATM_CLIENT_CERT_FILE` et `ATM_CLIENT_KEY_FILE` (ensemble) : certificat client présenté au
+  backend ; obligatoire quand `ATM_BACKEND_ORIGIN` est en `https` (le backend l'exige).
 
 `ATM_SIGNER_HOST` vaut `0.0.0.0` et `ATM_SIGNER_PORT` vaut `8080` par défaut.
 Le service refuse le démarrage sans la configuration obligatoire. La limite de
@@ -47,9 +52,10 @@ routes. Le backend impose toujours les défis, les rôles, les contrôles
 biométriques et la signature de transaction.
 
 E3-5 : la signature `X-ATM-Signature` couvre l'identifiant du DAB, l'horodatage,
-le nonce, la méthode, le chemin et le SHA-256 hexadécimal des octets bruts du
-corps. Le signer calcule l'empreinte sur le tampon exact qu'il transmet au
-backend. La chaîne de requête n'est pas signée (elle est refusée en amont).
-Toute évolution de la chaîne canonique doit être coordonnée avec
-`security/authentication/atm_auth.py` et ses tests ; le vecteur de test commun
-est dans `security/README.md`.
+le nonce, la méthode, la cible de la requête (`chemin`, ou `chemin?chaîne` quand
+une query est présente) et le SHA-256 hexadécimal des octets bruts du corps. Le
+signer calcule l'empreinte sur le tampon exact qu'il transmet au backend, et
+signe la cible exacte qu'il relaie : une chaîne de requête ajoutée ou modifiée
+après signature est refusée (401). Toute évolution de la chaîne canonique doit
+être coordonnée avec `security/authentication/atm_auth.py` et ses tests ; le
+vecteur de test commun est dans `security/README.md`.

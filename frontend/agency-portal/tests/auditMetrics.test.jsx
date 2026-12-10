@@ -72,12 +72,23 @@ const METRICS = {
   face: { far: 0.36 },
 };
 
+const REAL_METRICS = {
+  status: 'real_datasets_single_modality', model_version: 'demo-v1',
+  executed_at: '2026-12-10T21:56:17+00:00',
+  face: { test: { far: 0.04, frr: 0.15, eer: 0.13666666666666666 } },
+  fingerprint: { test: { far: 0.014035087719298246, frr: 0.0625, eer: 0.04166666666666661 } },
+  fusion: { measured: false, far_upper_bound: 0.014035087719298246, frr_lower_bound: 0.15 },
+};
+
+const metricsBackend = (real = REAL_METRICS) =>
+  mockFetch((path) => (path === '/metrics/real' ? jsonResponse(real) : jsonResponse(METRICS)));
+
 describe('Metrics', () => {
   it('avertissement synthetique, effectifs, FAR/FRR/EER, aucun seuil ni score, rien d\'invente', async () => {
-    const fetchMock = mockFetch(() => jsonResponse(METRICS));
+    const fetchMock = metricsBackend();
     renderAs('admin', <Metrics />);
     expect(await screen.findByText(/Essais de test : 40 authentiques et 300 imposteurs/)).toBeInTheDocument();
-    expect(calls(fetchMock)[0]).toMatchObject({ url: '/api/metrics', method: 'GET' });
+    expect(calls(fetchMock).some((c) => c.url === '/api/metrics' && c.method === 'GET')).toBe(true);
     expect(screen.getByRole('note')).toHaveTextContent('Évaluation synthétique ; démonstrateur');
     expect(screen.getByText(/n'est pas une preuve de performance/)).toBeInTheDocument();
     expect(screen.getByRole('row', { name: /Visage 0 0 0/ })).toBeInTheDocument();
@@ -87,11 +98,35 @@ describe('Metrics', () => {
     expect(text).toContain('Synthetic textures cannot establish');
   });
 
+  it('bloc reel : deux modalites, pourcentages, pas de ligne fusion', async () => {
+    const fetchMock = metricsBackend();
+    renderAs('admin', <Metrics />);
+    expect(
+      await screen.findByRole('heading', { name: 'Résultats réels (données publiques)' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Visage 4\.00 % 15\.00 % 13\.67 %/ })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Empreinte 1\.40 % 6\.25 % 4\.17 %/ })).toBeInTheDocument();
+    expect(screen.getByText(/Aucune fusion n'est affichée/)).toBeInTheDocument();
+    expect(screen.getByText(/FAR fusion ≤ 1\.40 % et\s+FRR fusion ≥ 15\.00 %/)).toBeInTheDocument();
+    expect(calls(fetchMock).some((c) => c.url === '/api/metrics/real')).toBe(true);
+  });
+
+  it('bloc reel indisponible : masque, la table synthetique reste', async () => {
+    mockFetch((path) => (path === '/metrics/real'
+      ? jsonResponse({ detail: { code: 'not_found', message: 'x' } }, { status: 404 })
+      : jsonResponse(METRICS)));
+    renderAs('admin', <Metrics />);
+    expect(await screen.findByText(/Essais de test/)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Résultats réels (données publiques)' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Accès refusé' })).not.toBeInTheDocument();
+  });
+
   it('sans test_trials ni test_results : rien n\'est invente', async () => {
     mockFetch(() => jsonResponse({ status: 'x' }));
     renderAs('admin', <Metrics />);
     expect(await screen.findByText(/Aucun résultat de test disponible/)).toBeInTheDocument();
     expect(screen.queryByText(/Essais de test/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Résultats réels (données publiques)' })).not.toBeInTheDocument();
   });
 
   it('403 : ecran Acces refuse', async () => {

@@ -49,4 +49,13 @@ python scripts/download_datasets.py
 python scripts/run_experiments.py
 ```
 
-Ce second script écrit dans `biometrics/evaluation/results_experiments/` (dossier non versionné) et n'écrase jamais `results/metrics.json`.
+Ce second script écrit dans `biometrics/evaluation/results_experiments/` (dossier non versionné) et n'écrase jamais `results/metrics.json`. Il garde un seuil fixe de 0,75 et ne sépare pas validation et test : ses chiffres ne doivent pas être cités (bloc
+`legacy_single_modality_olivetti_socofing`).
+
+Résultats réels par modalité, avec le protocole actuel (seuil choisi sur la validation, mesuré sur un test disjoint) :
+
+```bash
+python scripts/evaluate_real_datasets.py
+```
+
+Visage sur Olivetti (40 sujets, 3 captures, 20 validation / 20 test) et empreinte sur SOCOFing (100 doigts validation / 100 test, capture réelle contre variante Altered-Easy du même doigt). Écriture dans `data/real-evaluation/` (dossier non versionné). La fusion **n'est pas mesurée** : aucune base publique ne fournit visage et empreinte de la même personne. Le fichier ne donne que les bornes de la décision ET (`FAR_fusion <= min(FAR_visage, FAR_empreinte)`, `FRR_fusion >= max(...)`), et ne touche pas `results/metrics.json`.

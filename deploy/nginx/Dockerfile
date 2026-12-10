@@ -17,7 +17,10 @@ COPY frontend/atm-interface/ ./
 RUN npm run build
 
 FROM nginx:1.30-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
-RUN rm -f /etc/nginx/conf.d/default.conf /usr/share/nginx/html/index.html /usr/share/nginx/html/50x.html
+# curl pour la sonde de sante : le wget de BusyBox n'a pas d'option --ca-certificate
+# (la sonde verifiait donc le certificat du listener 443 avec --no-check-certificate).
+RUN apk add --no-cache curl \
+    && rm -f /etc/nginx/conf.d/default.conf /usr/share/nginx/html/index.html /usr/share/nginx/html/50x.html
 COPY deploy/nginx/nginx.conf /etc/nginx/nginx.conf
 COPY deploy/nginx/conf/ /etc/nginx/conf/
 # Lot 4 : le script d'entree reecrit ce fichier au demarrage. /etc/nginx/https-redirect.conf est un

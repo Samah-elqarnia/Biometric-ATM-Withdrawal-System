@@ -22,6 +22,13 @@
   100 % de refus qualité (aucun score). Fusion : visage dégradé seul, FRR 100 % dans tous
   les cas ; empreinte dégradée seule, FRR 0 % sauf sigma 80 (2,5 %) et refus qualité total
   pour contraste x0,1/x0,05. Sur ces textures synthétiques, aucune conclusion sur des humains.
+- `metrics_real.json` : résultats **réels** par modalité (Olivetti pour le visage,
+  SOCOFing pour l'empreinte), écrits par
+  `python scripts/evaluate_real_datasets.py --publish`. Schéma différent : `face` et
+  `fingerprint` seulement, pas de `test_results`, et `fusion.measured = false` avec les
+  bornes de la décision ET (aucune base publique n'apparie visage et empreinte d'une même
+  personne). Servi par `GET /metrics/real`, jamais par `GET /metrics`. Contrôlé par
+  `backend/app/tests/test_metrics_endpoint.py`.
 - `roc_face.json`, `roc_fingerprint.json`, `roc_fusion.json` et les `.svg`
   associés : courbes ROC du protocole actuel.
 

@@ -7,6 +7,7 @@ from biometrics.api import (
     extract_fingerprint_template,
     verify_biometrics,
 )
+from biometrics.config import MODEL_VERSION
 from biometrics.errors import BiometricError
 from backend.app.models import BiometricTemplate
 from backend.app.services.template_cipher import TemplateCipher, template_aad
@@ -20,6 +21,8 @@ class EncryptedTemplates:
     fingerprint: bytes
     fingerprint_nonce: bytes
     key_version: str
+    # Version of the extractor that produced these templates (E2-15).
+    model_version: str = MODEL_VERSION
 
 
 def templates(
