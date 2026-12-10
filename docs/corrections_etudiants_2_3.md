@@ -760,7 +760,7 @@ SQLite ; relancée sur chaque instantané) :
   - tests : `backend/app/tests/test_missing_keys.py` (nouveau), `test_enrollment.py`,
     `test_security_flow.py`, `test_audit_events.py`,
     `backend/app/tests/test_client_attempts.py` (retouche : message générique),
-    `security/tests/test_atm_auth.py`, `security/tests/test_audit_chain.py` ;
+    `security/tests/test_atm_auth.py`, `security/tests/test_audit.py` ;
   - `docs/api.md`, `security/README.md`, `docs/corrections_etudiants_2_3.md`.
   - `docs/openapi.json` a été régénéré mais il est **identique** (aucun schéma ne change) :
     il est donc **absent** de `patches/G9.patch`.
@@ -847,7 +847,7 @@ SQLite ; relancée sur chaque instantané) :
 - `withdrawal_service.debit()` n'écrit plus `f"withdrawal_{kind}"` mais
   `EXECUTED_EVENTS[kind]` : `withdrawal_executed` pour le retrait DAB (au lieu de
   `withdrawal_withdrawal`), et `withdrawal_alternative` (inchangé) pour le secours.
-- Usages mis à jour : `test_audit_events.py`, `security/tests/test_audit_chain.py`, et
+- Usages mis à jour : `test_audit_events.py`, `security/tests/test_audit.py`, et
   `docs/api.md` (section « Journal d'audit »). Les READMEs ne listent pas les événements :
   rien à changer. Aucun usage dans `frontend/`.
 - **Base existante** : les anciens événements gardent le nom `withdrawal_withdrawal`
