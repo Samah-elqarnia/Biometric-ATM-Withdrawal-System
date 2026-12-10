@@ -146,8 +146,8 @@ navigateur ni commité.
 python -m pytest -q security/tests
 ```
 
-Chiffres actuels : `security/tests` 75 réussis ; avec `backend/app/tests` (206 réussis, 2
-ignorés sans PostgreSQL) et `biometrics/tests` (36), l'ensemble donne 317 réussis, 2 ignorés. Le
+Chiffres actuels : `security/tests` 75 réussis ; avec `backend/app/tests` (213 réussis, 2
+ignorés sans PostgreSQL) et `biometrics/tests` (82), l'ensemble donne 370 réussis, 2 ignorés. Le
 signer (`deploy/atm-signer`, `npm test`) compte 13 tests.
 
 Correspondance avec les fichiers demandés par la répartition du travail :
