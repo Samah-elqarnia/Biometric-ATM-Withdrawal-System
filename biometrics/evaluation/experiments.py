@@ -76,8 +76,45 @@ def _base_pattern(rng: np.random.Generator, amplitude: float) -> np.ndarray:
     return base
 
 
+def _ridge_pattern(
+    identity_rng: np.random.Generator, capture_rng: np.random.Generator,
+) -> np.ndarray:
+    """Synthetic ridge-like field, NOT a real fingerprint (no minutiae, no core/delta).
+
+    Identity-specific: main orientation, ridge frequency (period about 8-12 px) and a
+    smooth low-frequency phase warp that bends the ridges locally.
+    Per capture: a translation of up to 3 px, a small rotation (+-0.05 rad) and a smooth
+    amplitude modulation (uneven pressure). Pixel noise is added by the caller.
+    """
+    yy, xx = np.mgrid[0:128, 0:128].astype(np.float32)
+    theta = identity_rng.uniform(0.0, np.pi)
+    frequency = identity_rng.uniform(0.085, 0.125)
+    warp = np.zeros((128, 128), dtype=np.float32)
+    for _ in range(3):
+        wx, wy = identity_rng.uniform(-0.02, 0.02, size=2)
+        warp += identity_rng.uniform(1.0, 3.0) * np.sin(
+            2.0 * np.pi * (wx * xx + wy * yy) + identity_rng.uniform(0.0, 2.0 * np.pi)
+        )
+    shift_x, shift_y = capture_rng.uniform(-3.0, 3.0, size=2)
+    theta_capture = theta + capture_rng.uniform(-0.05, 0.05)
+    x, y = xx + shift_x - 64.0, yy + shift_y - 64.0
+    along = x * np.cos(theta_capture) + y * np.sin(theta_capture)
+    ridges = np.sin(2.0 * np.pi * frequency * along + warp)
+    pressure = 1.0 + 0.2 * np.sin(
+        2.0 * np.pi * (capture_rng.uniform(-0.01, 0.01) * xx
+                       + capture_rng.uniform(-0.01, 0.01) * yy)
+        + capture_rng.uniform(0.0, 2.0 * np.pi)
+    )
+    return ridges * pressure
+
+
 def generate_capture(identity_seed: int, capture_seed: int, modality: str) -> bytes:
-    """Synthetic *texture* only; it must not be presented as a face/fingerprint."""
+    """Synthetic *texture* only; it must not be presented as a face/fingerprint.
+
+    The face modality is a sum of smooth sinusoids and Gaussian blobs. The fingerprint
+    modality is an oriented sinusoidal ridge field (see `_ridge_pattern`), so that the
+    ridge-based quality control applies to it.
+    """
     if modality not in ("face", "fingerprint"):
         raise ValueError("Modality must be 'face' or 'fingerprint'")
     offset = 0 if modality == "face" else 1
@@ -87,7 +124,10 @@ def generate_capture(identity_seed: int, capture_seed: int, modality: str) -> by
     )
     amplitude = 65.0 if modality == "face" else 75.0
     noise_sigma = 10.0 if modality == "face" else 14.0
-    base = _base_pattern(base_rng, amplitude)
+    if modality == "face":
+        base = _base_pattern(base_rng, amplitude)
+    else:
+        base = amplitude * _ridge_pattern(base_rng, noise_rng)
     noise = noise_rng.normal(0.0, noise_sigma, size=(128, 128))
     array = np.clip(128.0 + base + noise, 0.0, 255.0).astype(np.uint8)
     output = BytesIO()
@@ -370,7 +410,9 @@ def build_results_payload(protocol: dict, dataset_metadata: dict | None = None) 
         ],
         "limitations": [
             "Synthetic textures cannot establish accuracy on real people.",
-            "Demo-v1 uses pixel descriptors, not face detection, ArcFace or minutiae.",
+            "Face uses pixel descriptors (no detection, no ArcFace). Fingerprint uses a "
+            "median filter, Gabor ridge enhancement and orientation-field descriptors, "
+            "not minutiae; its synthetic captures are oriented sinusoidal ridge fields.",
             "No liveness protection (photo/video/fake finger) or population bias study.",
         ],
         "configured_demo_thresholds_at_run": {

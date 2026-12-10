@@ -35,7 +35,7 @@ Tous les scores sont normalisés dans `[0, 1]` :
 ## Décision
 
 Une vérification est acceptée uniquement si (seuils *démo* actuels
-`Tv=0.7879`, `Te=0.9784`, `Tf=0.8657`, `w=0.5`) :
+`Tv=0.7879`, `Te=0.9072`, `Tf=0.8284`, `w=0.5`) :
 
 ```text
 face_score >= Tv

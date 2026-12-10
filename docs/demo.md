@@ -121,7 +121,7 @@ N'affichez ni ne photographiez cette valeur pendant une capture d'écran.
 
 Les « photos » de la démonstration sont des PNG 128 x 128 en niveaux de gris produits par la
 fonction `generate_capture` de `biometrics/evaluation/experiments.py` (étudiant 1) : une texture de
-base déterminée par une graine d'identité, plus un bruit déterminé par une graine de capture. Deux
+base déterminée par une graine d'identité (pour l'empreinte : un champ de crêtes sinusoïdal orienté, avec orientation et fréquence propres à l'identité, exigé par le contrôle qualité des crêtes), plus un bruit déterminé par une graine de capture. Deux
 captures de la **même** identité se ressemblent (score élevé), deux identités différentes non.
 Aucune donnée personnelle ni jeu de données externe n'intervient. Le script
 `deploy/make-demo-fixtures.py` les écrit sans modifier ce code :
