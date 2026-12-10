@@ -39,9 +39,10 @@ qui atteint l'interface publique peut demander des signatures pour les quatre
 routes. Le backend impose toujours les défis, les rôles, les contrôles
 biométriques et la signature de transaction.
 
-Limite connue E3-5 : la signature `X-ATM-Signature` actuelle du backend ne couvre
-pas les octets du corps ni la chaîne de requête. Le signer transmet exactement
-les octets reçus, mais ce contrôle d'intégrité n'existe pas pour les trois
-premières routes. La signature supplémentaire du retrait couvre ses champs
-financiers. Toute évolution de la chaîne canonique doit être coordonnée avec
-`security/authentication/atm_auth.py` et ses tests.
+E3-5 : la signature `X-ATM-Signature` couvre l'identifiant du DAB, l'horodatage,
+le nonce, la méthode, le chemin et le SHA-256 hexadécimal des octets bruts du
+corps. Le signer calcule l'empreinte sur le tampon exact qu'il transmet au
+backend. La chaîne de requête n'est pas signée (elle est refusée en amont).
+Toute évolution de la chaîne canonique doit être coordonnée avec
+`security/authentication/atm_auth.py` et ses tests ; le vecteur de test commun
+est dans `security/README.md`.

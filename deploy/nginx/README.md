@@ -49,7 +49,7 @@ OpenAPI de FastAPI, active par defaut) n'est jamais exposee par accident.
 
 Le signer recoit exactement `/auth/challenge`, `/verify`, `/auth/totp/verify`,
 `/withdrawals/authorize` (chemin fixe dans `proxy_pass`) : il signe le chemin que FastAPI verra.
-La query string est refusee plutot qu'ignoree : la signature HMAC ne la couvre pas (E3-5) et le
+La query string est refusee plutot qu'ignoree : la signature HMAC ne la couvre pas et le
 signer exige `req.url` exact.
 
 ## Flux et protections
@@ -187,8 +187,8 @@ Il affiche `[ok]`, `[FAIL]` ou `[skip]` et un bilan ; code de retour 0 si aucun 
 - Quiconque atteint `/api/atm/` obtient des requetes signees : le signer signe ce que le navigateur
   envoie et n'est pas une preuve d'identite materielle du DAB. Le backend reste l'autorite (defi,
   biometrie, TOTP, signature de transaction). `conf/atm-access.conf` permet de limiter par IP.
-- E3-5 non corrige : `X-ATM-Signature` ne couvre pas le corps ni la query ; nginx et le signer
-  transmettent les octets recus sans pouvoir en prouver l'integrite sur les trois premieres routes.
+- E3-5 corrige pour le corps : `X-ATM-Signature` couvre le SHA-256 du corps brut (pas la query,
+  refusee en amont).
 - Liens internes en HTTP clair ; mTLS non implemente.
 - Journal d'erreurs : peut contenir des query strings (voir plus haut).
 - Certificat de test, pas de HSTS, pas de limitation fine par utilisateur (limiteurs par IP, qui

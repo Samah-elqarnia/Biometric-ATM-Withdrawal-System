@@ -36,7 +36,7 @@ nonce = spec.get("nonce") or secrets.token_hex(24)
 headers = {"Content-Type": spec.get("content_type", "application/json")}
 mode = spec.get("sig", "valid")
 if mode != "absent":
-    signature = sign_request(atm_secret, atm_id, ts, nonce, "POST", path)
+    signature = sign_request(atm_secret, atm_id, ts, nonce, "POST", path, body)
     if mode == "invalid":
         signature = ("0" if signature[0] != "0" else "1") + signature[1:]
     headers.update({

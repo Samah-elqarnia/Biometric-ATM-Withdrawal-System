@@ -2,9 +2,10 @@
 
 Each ATM holds a shared secret that never reaches the browser. A request is
 accepted only when the signature over ``atm id | timestamp | nonce | method |
-path`` matches, the timestamp is inside the allowed clock skew and the nonce
+path | sha256(body)`` matches, the timestamp is inside the allowed clock skew and the nonce
 has not been seen before. The method and path make a signature captured on one
-endpoint useless on another.
+endpoint useless on another, and the SHA-256 of the raw request body binds the
+signature to the exact bytes sent (E3-5): a body altered after signing is refused.
 """
 
 from __future__ import annotations
@@ -35,10 +36,16 @@ INVALID_ATM_AUTHENTICATION = "Invalid ATM authentication"
 _DUMMY_SECRET = "unknown-atm-dummy-secret-0123456789abcdef"
 
 
+def body_sha256(body: bytes) -> str:
+    """Lowercase hex SHA-256 of the raw body (an empty body hashes the empty bytes)."""
+    return hashlib.sha256(body).hexdigest()
+
+
 def canonical_request(
-    atm_id: str, timestamp: int | str, nonce: str, method: str, path: str
+    atm_id: str, timestamp: int | str, nonce: str, method: str, path: str,
+    body: bytes,
 ) -> bytes:
-    parts = [atm_id, str(timestamp), nonce, method.upper(), path]
+    parts = [atm_id, str(timestamp), nonce, method.upper(), path, body_sha256(body)]
     if any("\n" in part for part in parts):
         raise AuthenticationError("ATM signature fields cannot contain newlines")
     return "\n".join(parts).encode("utf-8")
@@ -51,10 +58,11 @@ def sign_request(
     nonce: str,
     method: str,
     path: str,
+    body: bytes,
 ) -> str:
     return hmac.new(
         secret.encode("utf-8"),
-        canonical_request(atm_id, timestamp, nonce, method, path),
+        canonical_request(atm_id, timestamp, nonce, method, path, body),
         hashlib.sha256,
     ).hexdigest()
 
@@ -67,6 +75,7 @@ def verify_request(
     signature: str,
     method: str,
     path: str,
+    body: bytes,
     secret: str | None,
     skew_seconds: int | None = None,
     now: float | None = None,
@@ -94,7 +103,7 @@ def verify_request(
 
     known = secret is not None
     expected = sign_request(
-        secret if known else _DUMMY_SECRET, atm_id, sent_at, nonce, method, path,
+        secret if known else _DUMMY_SECRET, atm_id, sent_at, nonce, method, path, body,
     )
     signature_ok = hmac.compare_digest(expected, signature.strip().lower())
     if not (known and signature_ok):

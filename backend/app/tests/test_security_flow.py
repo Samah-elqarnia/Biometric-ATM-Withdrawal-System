@@ -4,6 +4,8 @@ Exercises the real JWT authentication, the HMAC-signed ATM requests, the
 transaction signature, the TOTP second factor and the audit chain together.
 """
 
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -11,6 +13,7 @@ import time
 from decimal import Decimal
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
@@ -62,6 +65,7 @@ def secure():
 
     app.dependency_overrides[get_db] = override
     with TestClient(app) as http:
+        http.auth = _SignAtmRequests()
         yield {"http": http, "db": db, "atm": atm}
     app.dependency_overrides.clear()
     ATM_NONCES.reset()
@@ -75,14 +79,33 @@ def _login(http, username, password=PASSWORD):
     return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 
-def _atm_headers(atm_id, method, path, *, nonce=None, timestamp=None):
+PENDING_SIGNATURE = "pending-body-signature"
+
+
+class _SignAtmRequests(httpx.Auth):
+    """Sign, at send time, the exact body bytes (multipart boundaries are random)."""
+
+    def auth_flow(self, request):
+        if request.headers.get("X-ATM-Signature") == PENDING_SIGNATURE:
+            request.headers["X-ATM-Signature"] = sign_request(
+                ATM_SECRET, request.headers["X-ATM-ID"],
+                request.headers["X-ATM-Timestamp"], request.headers["X-ATM-Nonce"],
+                request.method, request.url.path, request.read(),
+            )
+        yield request
+
+
+def _atm_headers(atm_id, method, path, *, nonce=None, timestamp=None, body=None):
+    """ATM headers; the signature covers the sent body unless ``body`` pins other bytes."""
     timestamp = int(time.time()) if timestamp is None else timestamp
     nonce = nonce or secrets.token_urlsafe(24)
+    signature = PENDING_SIGNATURE if body is None else sign_request(
+        ATM_SECRET, atm_id, timestamp, nonce, method, path, body)
     return {
         "X-ATM-ID": atm_id,
         "X-ATM-Timestamp": str(timestamp),
         "X-ATM-Nonce": nonce,
-        "X-ATM-Signature": sign_request(ATM_SECRET, atm_id, timestamp, nonce, method, path),
+        "X-ATM-Signature": signature,
     }
 
 
@@ -170,6 +193,38 @@ def test_atm_signature_replay_and_clock_skew(secure):
     assert http.post("/auth/challenge", json=body, headers=stale).status_code == 401
 
     assert http.post("/auth/challenge", json=body).status_code == 401
+
+
+def test_atm_signature_covers_the_body_and_the_handler_still_reads_it(secure):
+    """E3-5: signed JSON reaches the handler; any other body or the old format is refused."""
+    http, atm = secure["http"], secure["atm"]
+    path = "/auth/challenge"
+    sent = json.dumps({"identifier": "unknown-client", "amount": "10.00"}).encode()
+    json_type = {"Content-Type": "application/json"}
+
+    ok = _atm_headers(atm.id, "POST", path, body=sent) | json_type
+    # 404 (unknown client) comes from the handler, which parsed the signed JSON body.
+    assert http.post(path, content=sent, headers=ok).status_code == 404
+
+    tampered = json.dumps({"identifier": "unknown-client", "amount": "9999.00"}).encode()
+    headers = _atm_headers(atm.id, "POST", path, body=sent) | json_type
+    response = http.post(path, content=tampered, headers=headers)
+    assert response.status_code == 401
+    assert response.json()["detail"]["message"] == "Invalid ATM authentication"
+
+    # Old five-field format: refused, even with a valid nonce and timestamp.
+    nonce, timestamp = secrets.token_urlsafe(24), int(time.time())
+    legacy = hmac.new(
+        ATM_SECRET.encode(), "\n".join([atm.id, str(timestamp), nonce, "POST", path]).encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    old = {"X-ATM-ID": atm.id, "X-ATM-Timestamp": str(timestamp), "X-ATM-Nonce": nonce,
+           "X-ATM-Signature": legacy} | json_type
+    assert http.post(path, content=sent, headers=old).status_code == 401
+
+    # Empty body: signed over sha256(b""), reaches the handler (422: body required).
+    empty = _atm_headers(atm.id, "POST", path, body=b"")
+    assert http.post(path, headers=empty).status_code == 422
 
 
 def test_unknown_atm_and_forged_signature_get_identical_responses(secure):
