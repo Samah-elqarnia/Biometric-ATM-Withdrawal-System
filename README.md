@@ -134,11 +134,11 @@ modifié). Les migrations utilisent Alembic, jamais `create_all`.
 ### Tests
 
 ```bash
-# Tests unitaires des étudiants (hors Docker) : 317 réussis, 2 ignorés (PostgreSQL absent)
+# Tests unitaires des étudiants (hors Docker) : 370 réussis, 2 ignorés (PostgreSQL absent)
 PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider security/tests backend/app/tests biometrics/tests
 # Frontends et signer
-(cd frontend/agency-portal && npm ci && npm test)   # 163 tests
-(cd frontend/atm-interface && npm ci && npm test)   # 224 tests
+(cd frontend/agency-portal && npm ci && npm test)   # 164 tests
+(cd frontend/atm-interface && npm ci && npm test)   # 225 tests
 (cd deploy/atm-signer && npm test)                  # 13 tests
 # Fumée de la pile Compose (pile démarrée) : HTTPS, parcours complet, refus, 429, secours,
 # audit, isolation réseau, X-Forwarded-For forgé ; code de retour non nul au premier échec (102 contrôles)

@@ -191,7 +191,7 @@ restent **à valider** par l'étudiant propriétaire du code.
 
 ## 6. Récapitulatif par étudiant
 
-Compteurs recalculés à partir des statuts actuels des sections 1 à 4 et de « Découvertes phase 2 » (branche exigences-completes ; les tests sont ceux relancés pour cette mise à jour : 36 + 206 + 75 = 317 réussis, 2 ignorés).
+Compteurs recalculés à partir des statuts actuels des sections 1 à 4 et de « Découvertes phase 2 » (branche exigences-completes ; les tests sont ceux relancés pour cette mise à jour : 82 + 213 + 75 = 370 réussis, 2 ignorés).
 « Traités » regroupe les points corrigés ou documentés par l'étudiant 4, à valider.
 
 | Étudiant | Tests actuels | Constats | Traités | Partiels | Ouverts | Découvertes phase 2 |
@@ -199,7 +199,7 @@ Compteurs recalculés à partir des statuts actuels des sections 1 à 4 et de «
 | 1 : biométrie | 36 réussis | 13 (E1-1 à E1-13) | 7 (E1-4, E1-5, E1-6, E1-7, E1-10, E1-11, E1-13 ; E1-13 sans la normalisation) | 0 | 6 (E1-1, E1-2, E1-3, E1-8, E1-9, E1-12) | P2-005 traité (isolation des clés obsolètes, baaed79) |
 | 2 : backend | 206 réussis, 2 ignorés (PostgreSQL) | 17 (E2-1 à E2-17) | 13 (E2-1 à E2-9, E2-11, E2-12, E2-16, E2-17) | 1 (E2-15 : suppression de client ajoutée, CNIE révoquée et `model_version` restent) | 3 (E2-10, E2-13, E2-14) | ouverts : P2-001, 002, 003 ; partiel : P2-007 ; traités : P2-008, 009, 011 |
 | 3 : sécurité | 75 réussis | 14 (E3-1 à E3-14) | 12 (E3-1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 ; E3-6 et E3-13 en partie, E3-1 avec une PKI de test) | 0 | 1 (E3-12 : pas de `.p12`) ; E3-14 sans action | ouverts : P2-004, 006 ; traité : P2-013 |
-| 4 : intégration | signer 13, portail 163, DAB 224 ; e2e Playwright 8 (hors CI) | 2 (E4-1, E4-2) | 1 (E4-1) | 1 (E4-2 : rapport et présentation à faire) | 0 | ouvert : P2-012 ; traité : P2-014 ; clos : P2-010 |
+| 4 : intégration | signer 13, portail 164, DAB 225 ; e2e Playwright 8 (hors CI) | 2 (E4-1, E4-2) | 1 (E4-1) | 1 (E4-2 : rapport et présentation à faire) | 0 | ouvert : P2-012 ; traité : P2-014 ; clos : P2-010 |
 
 ---
 
@@ -225,8 +225,8 @@ Docker Compose, tests d'intégration, `docs/demo.md`). Les trois blocages de l'a
 - correction de `AtmSession` : les événements `input` et `change` rafraîchissent l'inactivité après le
   gestionnaire de l'`<input>` (rafraîchissement différé), sans lui faire relire une valeur remise à zéro.
 
-**Tests** (relancés pour cette mise à jour) : pytest des étudiants 1 à 3 : **317 réussis, 2 ignorés**
-(tests PostgreSQL sans base) ; signer : 13 ; portail : 163 ; DAB : 224. `deploy/compose-smoke.sh` :
+**Tests** (relancés pour cette mise à jour) : pytest des étudiants 1 à 3 : **370 réussis, 2 ignorés**
+(tests PostgreSQL sans base) ; signer : 13 ; portail : 164 ; DAB : 225. `deploy/compose-smoke.sh` :
 102 réussis ; `deploy/nginx/test_routing.sh` : 292 réussis (derniers chiffres communiqués, pile
 Docker non relancée pour cette mise à jour). **e2e Playwright : 8 tests**, pilotant le portail et le
 DAB dans Chromium headless sur la pile Compose ; ils ne sont **pas exécutés par la CI** (pile
@@ -273,7 +273,7 @@ suggéré, ordre d'application des patches, tableau « Non corrigé », et ce qu
   - « ⏳ reste à faire » (« non touché » pour l'étudiant 1).
 - **Tests** à la fin des corrections (G1 à G12) : **221 passed, 2 skipped** (contre 102 passed et
   1 skipped au moment de l'audit, suites biométrie + backend + sécurité réunies). PostgreSQL :
-  2 passed. Parcours HTTP réel : OK. Après la branche exigences-completes : **317 passed, 2 skipped**.
+  2 passed. Parcours HTTP réel : OK. Après la branche exigences-completes : **370 passed, 2 skipped**.
 - **OpenAPI** : 21 chemins, 23 opérations. Les nouvelles routes sont
   `GET /clients/{id}/transactions` (G1), `GET /auth/me` et `POST /auth/logout` (G10), puis, sur la
   branche exigences-completes, `GET /admin/status` et `POST /identify`.
@@ -307,7 +307,7 @@ relancées. Le statut indique ce qui reste vrai après correction.
 | R-023, R-134 (mTLS des DAB) | Listener nginx 8443 (hôte `127.0.0.1:8444`), certificat client obligatoire, quatre routes DAB seulement ; certificats de test (`gen-mtls-certs.sh`) | branche exigences-completes | Partiel : PKI de test, sans révocation ni rotation ; le listener 443 reste sans certificat client |
 | S-052, R-101 (TLS interne) | nginx, signer, backend et PostgreSQL en TLS vérifié (AC interne de test, `proxy_ssl_verify on`, `verify-full`) | branche exigences-completes | Partiel : pas de mTLS interne ; sonde de santé nginx en `--no-check-certificate` sur la boucle locale |
 | R-161 (tests de bout en bout) | Projet Playwright `e2e/` : 8 tests sur la pile Compose, captures `docs/captures/e2e_*.png` | branche exigences-completes | Partiel : hors CI, retrait avec TOTP et expiration de session non couverts |
-| P2-014 (react-router) | `react-router-dom` 7.18.7 dans les deux frontends ; tests portail 163 et DAB 224 relancés | branche exigences-completes | Conforme ; voir P2-014 |
+| P2-014 (react-router) | `react-router-dom` 7.18.7 dans les deux frontends ; tests portail 164 et DAB 225 relancés | branche exigences-completes | Conforme ; voir P2-014 |
 | Saisie dans le DAB (`AtmSession`) | Les événements `input` et `change` rafraîchissent l'inactivité après le gestionnaire de l'`<input>` (mise à jour différée) | branche exigences-completes | Corrigé ; révélé par les tests e2e |
 | R-036, R-037, R-039, R-040, R-057, S-014, S-050 (visage, empreinte, évaluation) | Non traités à ce stade de la branche | — | **Ouvert** à l'audit (R-039/R-040 traités au lot L2 ; R-036/R-037/R-057/S-050 traités au lot L1 : détection Haar opt-in, descripteur LBP+HOG non réversible `face-lbphog-v1`, ré-enrôlement obligatoire ; biométrie synthétique) |
 
@@ -422,4 +422,4 @@ relancées. Le statut indique ce qui reste vrai après correction.
 - Observé : `npm audit --omit=dev` signale `react-router`/`react-router-dom` 6.x (avis d'open redirect, ReDoS dans matchPath, injection via deserializeErrors en SSR). Les avis SSR ne s'appliquent pas (rendu client seulement) ; le risque d'open redirect est limité car aucune redirection n'est construite à partir d'une entrée utilisateur (non audité exhaustivement). Aussi : esbuild (serveur de développement) et tinypool, en dépendances de développement. Le correctif exige react-router 7 (changement majeur).
 - Sévérité : moyenne. Bloquant : non. Décision initiale : non corrigé, pas de mise à jour forcée (risque de casser les 382 tests vitest). Statut initial : ouvert.
 - Mise à jour fin de phase 2 : `npm audit --omit=dev` relancé sur les deux frontends. La version installée, `react-router-dom` 6.30.6, est la dernière de la branche 6.x, et les quatre avis (GHSA-wrjc-x8rr-h8h6, GHSA-337j-9hxr-rhxg, GHSA-7m2v-44vx-v55w, GHSA-x8j4-g9rr-8j87) couvrent toute la branche 6.x : aucune mise à jour dans la même version majeure ne les corrige.
-- Mise à jour branche exigences-completes : passage à `react-router-dom` **7.18.7** dans les deux frontends. Les tests vitest sont relancés et passent (portail 163, DAB 224, soit 387 contre 382 au moment de la décision initiale). Statut actuel : **traité (clos)**. Les dépendances de développement (esbuild du serveur de développement, tinypool) ne sont pas concernées par ce passage.
+- Mise à jour branche exigences-completes : passage à `react-router-dom` **7.18.7** dans les deux frontends. Les tests vitest sont relancés et passent (portail 164, DAB 225, soit 389 contre 382 au moment de la décision initiale). Statut actuel : **traité (clos)**. Les dépendances de développement (esbuild du serveur de développement, tinypool) ne sont pas concernées par ce passage.
