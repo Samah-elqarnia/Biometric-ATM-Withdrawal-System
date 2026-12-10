@@ -196,8 +196,8 @@ Compteurs recalculés à partir des statuts actuels des sections 1 à 4 et de «
 
 | Étudiant | Tests actuels | Constats | Traités | Partiels | Ouverts | Découvertes phase 2 |
 |---|---|---|---|---|---|---|
-| 1 : biométrie | 36 réussis | 13 (E1-1 à E1-13) | 7 (E1-4, E1-5, E1-6, E1-7, E1-10, E1-11, E1-13 ; E1-13 sans la normalisation) | 0 | 6 (E1-1, E1-2, E1-3, E1-8, E1-9, E1-12) | P2-005 traité (isolation des clés obsolètes, baaed79) |
-| 2 : backend | 206 réussis, 2 ignorés (PostgreSQL) | 17 (E2-1 à E2-17) | 13 (E2-1 à E2-9, E2-11, E2-12, E2-16, E2-17) | 1 (E2-15 : suppression de client ajoutée, CNIE révoquée et `model_version` restent) | 3 (E2-10, E2-13, E2-14) | ouverts : P2-001, 002, 003 ; partiel : P2-007 ; traités : P2-008, 009, 011 |
+| 1 : biométrie | 82 réussis | 13 (E1-1 à E1-13) | 8 (E1-2 en option, E1-4, E1-5, E1-6, E1-7, E1-10, E1-11, E1-13 ; E1-13 sans la normalisation) | 1 (E1-1 : descripteur non réversible, mais pas de modèle appris) | 4 (E1-3, E1-8, E1-9, E1-12) | P2-005 traité (isolation des clés obsolètes, baaed79) |
+| 2 : backend | 213 réussis, 2 ignorés (PostgreSQL) | 17 (E2-1 à E2-17) | 13 (E2-1 à E2-9, E2-11, E2-12, E2-16, E2-17) | 1 (E2-15 : suppression de client ajoutée, CNIE révoquée et `model_version` restent) | 3 (E2-10, E2-13, E2-14) | ouverts : P2-001, 002, 003 ; partiel : P2-007 ; traités : P2-008, 009, 011 |
 | 3 : sécurité | 75 réussis | 14 (E3-1 à E3-14) | 12 (E3-1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 ; E3-6 et E3-13 en partie, E3-1 avec une PKI de test) | 0 | 1 (E3-12 : pas de `.p12`) ; E3-14 sans action | ouverts : P2-004, 006 ; traité : P2-013 |
 | 4 : intégration | signer 13, portail 164, DAB 225 ; e2e Playwright 8 (hors CI) | 2 (E4-1, E4-2) | 1 (E4-1) | 1 (E4-2 : rapport et présentation à faire) | 0 | ouvert : P2-012 ; traité : P2-014 ; clos : P2-010 |
 
