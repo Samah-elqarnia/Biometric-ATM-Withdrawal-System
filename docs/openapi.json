@@ -1201,6 +1201,75 @@
           }
         ]
       }
+    },
+    "/admin/status": {
+      "get": {
+        "summary": "Admin Status",
+        "description": "Read-only technical status: no secret, no personal data, no identifier.",
+        "operationId": "admin_status_admin_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Admin Status Admin Status Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/identify": {
+      "post": {
+        "summary": "Identify Subject",
+        "operationId": "identify_subject_identify_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_identify_subject_identify_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentificationOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -1446,6 +1515,28 @@
           "fingerprint_image"
         ],
         "title": "Body_enroll_client_enroll_post"
+      },
+      "Body_identify_subject_identify_post": {
+        "properties": {
+          "face_image": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Face Image"
+          },
+          "fingerprint_image": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Fingerprint Image"
+          }
+        },
+        "type": "object",
+        "required": [
+          "face_image",
+          "fingerprint_image"
+        ],
+        "title": "Body_identify_subject_identify_post"
       },
       "Body_update_templates__template_id__put": {
         "properties": {
@@ -1763,6 +1854,25 @@
         "required": [
           "detail"
         ]
+      },
+      "IdentificationOut": {
+        "properties": {
+          "pseudonym": {
+            "type": "string",
+            "title": "Pseudonym"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pseudonym",
+          "score"
+        ],
+        "title": "IdentificationOut",
+        "description": "Only the pseudonym and the fused score: never a name, a CNIE or a ranked list."
       },
       "LoginIn": {
         "properties": {

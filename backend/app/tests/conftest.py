@@ -28,6 +28,8 @@ os.environ.setdefault(
     "TEMPLATE_ENCRYPTION_KEYS", json.dumps({"test-v1": _TEST_TEMPLATE_KEY})
 )
 os.environ.setdefault("TEMPLATE_KEY_VERSION", "test-v1")
+# Unit tests use the in-memory nonce/limiter defaults; persistence has its own tests.
+os.environ.setdefault("STATE_STORE", "memory")
 os.environ.setdefault("LOGIN_MAX_ATTEMPTS", "5")
 os.environ.setdefault("LOGIN_WINDOW_SECONDS", "300")
 

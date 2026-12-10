@@ -35,7 +35,7 @@ Tous les scores sont normalisés dans `[0, 1]` :
 ## Décision
 
 Une vérification est acceptée uniquement si (seuils *démo* actuels
-`Tv=0.7879`, `Te=0.9784`, `Tf=0.8657`, `w=0.5`) :
+`Tv=0.9781`, `Te=0.9072`, `Tf=0.9378`, `w=0.5`) :
 
 ```text
 face_score >= Tv
@@ -45,7 +45,8 @@ final_score >= Tf
 
 ## Erreurs normalisées
 
-- `FACE_NOT_DETECTED`
+- `FACE_NOT_DETECTED` (aucun visage ; seulement avec `FACE_DETECTION=required`)
+- `MULTIPLE_FACES` (deux visages ou plus ; seulement avec `FACE_DETECTION=required`)
 - `FINGERPRINT_UNREADABLE`
 - `LOW_IMAGE_QUALITY`
 - `INVALID_IMAGE`
@@ -57,3 +58,13 @@ final_score >= Tf
 Le backend doit appeler uniquement les fonctions publiques de `biometrics.api`.
 Les scores ne sont pas renvoyés au navigateur. Cette API retourne les scores
 en interne ; le backend ne retourne que la décision et `totp_required`.
+
+## Contrat des routes
+
+Ce fichier ne décrit que le contrat du package `biometrics`. Le contrat des routes HTTP du backend est dans deux autres fichiers, qui font référence :
+
+- `docs/api.md` : routes, rôles, formats d'erreur, signature des requêtes DAB, codes et comportements à connaître ;
+- `docs/openapi.json` : description OpenAPI générée par l'application (`app.openapi()`), versionnée avec le code.
+
+Les deux fichiers sont tenus à jour à chaque ajout de route. Un test de dérive (`backend/app/tests/test_rbac_http.py`) vérifie que chaque route du backend exige exactement la permission documentée, et `docs/openapi.json` doit rester égal à `app.openapi()` : le comparer après toute modification de route, par exemple avec
+`python -c "import json; from backend.app.main import create_app; print(json.load(open('docs/openapi.json')) == create_app().openapi())"`.

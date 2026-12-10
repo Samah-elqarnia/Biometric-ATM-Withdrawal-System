@@ -10,9 +10,9 @@ répond 503 « sécurité non intégrée » : l'authentification est réelle et
 | Rôle | Permissions (`security/authorization/roles.py`) | Routes |
 |---|---|---|
 | `agent` | `enroll_client`, `view_clients`, `execute_alternative` | `/enroll`, `/clients*`, `/withdrawals/alternative` (exécution, avec l'approbation d'un superviseur) |
-| `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval` | `/enroll`, `/clients*`, `/accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `/auth/approval` |
+| `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval`, `identify_subject` | `/enroll`, `/clients*`, `/accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `/auth/approval`, `POST /identify` (désactivée par défaut, `ENABLE_IDENTIFICATION`) |
 | `auditor` | `view_audit` | `/audit/events`, `/audit/integrity` **uniquement** |
-| `admin` | `view_metrics` | `/metrics` **uniquement** (aucun accès aux clients, aux gabarits ni au journal) |
+| `admin` | `view_metrics`, `view_config` | `/metrics`, `/admin/status` **uniquement** (aucun accès aux clients, aux gabarits ni au journal) |
 | tout rôle du personnel | — (jeton valide seulement) | `GET /auth/me`, `POST /auth/logout` (E3-6 : la session de l'appelant ; seules exceptions, explicites, au test de dérive) |
 
 `/auth/login` renvoie `role` parmi `agent`, `supervisor`, `auditor`, `admin`.
@@ -67,10 +67,15 @@ le secret du DAB (`ATM_KEYS[atm_id]`). Les champs sont séparés par un **saut d
 porte directement sur le texte
 
 ```text
-<atm_id>\n<timestamp>\n<nonce>\n<MÉTHODE en majuscules>\n<chemin sans chaîne de requête>
+<atm_id>\n<timestamp>\n<nonce>\n<MÉTHODE en majuscules>\n<chemin sans chaîne de requête>\n<SHA-256 hexadécimal du corps brut>
 ```
 
-Ni le corps ni la chaîne de requête ne sont signés (E3-5, non corrigé).
+Le dernier champ est le SHA-256 (hexadécimal minuscule) des octets exacts du corps de la
+requête ; un corps vide donne `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
+(E3-5). Une signature calculée sans empreinte du corps (ancien format à cinq champs) est
+refusée, sans compatibilité ascendante. La chaîne de requête n'est pas signée : elle est
+refusée en amont par nginx et par le signer. Le corps modifié après signature, ou une
+signature rejouée, donnent `401 authentication_failed` / `409 replay_detected`.
 
 **2. Transaction** (`X-Transaction-Signature`, `security/transaction_security/transaction_integrity.py`) :
 on construit le texte `withdrawal` suivi des champs **triés par nom**, au format
@@ -110,11 +115,17 @@ session_id=33333333-3333-4333-8333-333333333333
   `681d1534db5f51671c011f15098a53b3a7047b95a8b36c3fd9ec7463fc19fecc`
 
 Pour la requête `POST /withdrawals/authorize` du même DAB, avec
-`X-ATM-Timestamp: 1700000000` et `X-ATM-Nonce: 0123456789abcdef0123456789abcdef`, le
+`X-ATM-Timestamp: 1700000000`, `X-ATM-Nonce: 0123456789abcdef0123456789abcdef` et le corps
+JSON compact (sans espace, dans cet ordre de champs)
+`{"client_id":"11111111-1111-4111-8111-111111111111","account_id":"22222222-2222-4222-8222-222222222222","session_id":"33333333-3333-4333-8333-333333333333","challenge_id":"44444444-4444-4444-8444-444444444444","idempotency_key":"demo-key-0001","amount":"300.00"}`
+dont le SHA-256 est `9a9234219cc0c8e508e5e79e7168e00ee4f1c6eb9cf90906cd965024107cd435`, le
 texte signé est
-`55555555-5555-4555-8555-555555555555\n1700000000\n0123456789abcdef0123456789abcdef\nPOST\n/withdrawals/authorize`
+`55555555-5555-4555-8555-555555555555\n1700000000\n0123456789abcdef0123456789abcdef\nPOST\n/withdrawals/authorize\n9a9234219cc0c8e508e5e79e7168e00ee4f1c6eb9cf90906cd965024107cd435`
 et `X-ATM-Signature` vaut
-`a0f43aa65717b0d1f89965222bf7d81d0aa6b6838deb5673c59985261700723c`.
+`3cd40d23b2935c069e353742a62d74073f64ac0f7b22bebf6ee896f7376ff428`.
+
+Ce vecteur est vérifié à l'identique par `security/tests/test_documented_examples.py` (Python)
+et `deploy/atm-signer/signer.test.js` (Node).
 
 ## Routes
 
@@ -139,6 +150,8 @@ et `X-ATM-Signature` vaut
 | `GET /audit/events?limit=&offset=` | — | événements signés, ordre d'append | **auditeur** |
 | `GET /audit/integrity` | — | `{valid,checked,broken_event_id,reason}` ; 503 `security_misconfigured` sans `AUDIT_HMAC_KEY` | **auditeur** |
 | `GET /metrics` | — | évaluation synthétique hors production | admin, `ENABLE_EVALUATION_METRICS=1` |
+| `POST /identify` | multipart: `face_image,fingerprint_image` (comme `/verify`, sans `client_id`) | 200 `{pseudonym,score}` (pseudonyme `subject_id` et score fusionné, rien d'autre, jamais de liste) ; 404 `no_match` si aucun gabarit actif n'atteint les seuils existants (visage, empreinte, fusion), quel que soit le nombre de candidats ; 429 `rate_limited` + `Retry-After` (5/min par utilisateur) ; **désactivée par défaut** : sans `ENABLE_IDENTIFICATION=1` toute requête reçoit 404 `not_found` « Route not found » (avant l'authentification, comme un chemin inconnu) ; jamais relayée côté DAB (`/api/atm/identify` : 404) ; audit `identify_attempt` / `identify_match` sans donnée personnelle ni biométrique ; risque : voir `security/README.md` | **superviseur** |
+| `GET /admin/status` | — | état technique en lecture seule : `{version,thresholds{face,fingerprint,fusion,fusion_weight},rate_limits{login_max_attempts,login_window_seconds},features{ENABLE_IDENTIFICATION,FACE_DETECTION("off"/"required"/"invalid")},database("ok"/"ko"),counts{active_clients,active_templates}}` ; ni secret, ni donnée personnelle, ni identifiant ; non relayé côté DAB | admin |
 
 `totp_uri` n'est renvoyé **qu'une fois**, à l'enrôlement ; le secret est stocké
 chiffré (AES-256-GCM, enveloppe `BTM1`) et n'est jamais relu en clair par une
@@ -246,6 +259,10 @@ Toutes les erreurs ont **une seule forme** (`backend/app/errors.py`) :
   `HTTPValidationError` y est ajusté (`errors.py`) pour décrire cette forme réelle
   des 422 (`detail` objet, `errors` sans `input` ni `ctx`).
 
+Les codes `FACE_NOT_DETECTED` et `MULTIPLE_FACES` (`FACE_DETECTION=required`, défaut `off`) sortent
+du module biométrique avec le même format `{"detail":{"code","message"}}` ; `docs/openapi.json` ne les
+énumère pas (corps d'erreur non typés), il n'a donc pas changé.
+
 Codes renvoyés. La plupart sont en `snake_case` ; certains sont en **MAJUSCULES**
 (`INVALID_IMAGE`, `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY`…) parce qu'ils viennent
 tels quels du module biométrique (étudiant 1) ou du chiffrement : ils ne sont pas
@@ -253,20 +270,20 @@ renommés, le frontend doit les comparer tels quels.
 
 | Origine | Codes |
 |---|---|
-| Sécurité (étudiant 3, inchangés) | `authentication_failed` (401), `authorization_failed` (403), `replay_detected` (409), `integrity_failure` (422), `rate_limited` (429), `security_misconfigured` (503, message toujours « Security service is not configured » : la variable manquante n'est écrite que dans les journaux du serveur, E3-7), `security_error` (400), `totp_required` (403), `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY` (422) |
-| Biométrie (étudiant 1, inchangés) | `MODEL_ERROR`, `INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE` (422) |
+| Sécurité (étudiant 3, inchangés) | `authentication_failed` (401), `authorization_failed` (403), `replay_detected` (409), `integrity_failure` (422), `rate_limited` (429, aussi `/identify`), `security_misconfigured` (503, message toujours « Security service is not configured » : la variable manquante n'est écrite que dans les journaux du serveur, E3-7), `security_error` (400), `totp_required` (403), `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY` (422) |
+| Biométrie (étudiant 1, inchangés) | `MODEL_ERROR`, `INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `MULTIPLE_FACES` (L1 : ces deux-là seulement si `FACE_DETECTION=required`), `FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE` (422) |
 | Clients et enrôlement | `client_not_found` (404), `client_not_active` (403), `consent_required`, `cnie_required` (422), `cnie_already_enrolled` (409), `image_too_large` (413), `empty_image` (422), `server_misconfigured` (500, `DEMO_INITIAL_BALANCE` ou `CLIENT_*` invalide ; message générique « Server misconfiguration », la variable n'est nommée que dans le journal du serveur) |
 | Comptes et gabarits | `account_not_found`, `template_not_found` (404), `account_not_active`, `no_active_template` (403), `client_revoked` (409) |
 | Défi, session, DAB | `fallback_required` (429, avec `Retry-After`), `challenge_not_found`, `session_not_found` (404), `atm_not_active`, `challenge_binding_mismatch`, `totp_not_enrolled` (403), `challenge_used_or_expired`, `session_used_or_expired` (409) |
 | Retraits | `invalid_amount` (422), `insufficient_balance`, `daily_limit_exceeded`, `idempotency_key_reused`, `transaction_already_executed` (409), `transaction_binding_mismatch`, `supervisor_approval_required`, `separate_roles_required` (403) |
-| Divers | `metrics_unavailable` (404), `validation_error` (422), `not_found` (404), `method_not_allowed` (405), `internal_error` (500) |
+| Divers | `no_match` (404, `/identify`), `metrics_unavailable` (404), `validation_error` (422), `not_found` (404), `method_not_allowed` (405), `internal_error` (500) |
 | Repli par statut (message inconnu) | `bad_request` 400, `authentication_failed` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, `conflict` 409, `payload_too_large` 413, `unsupported_media_type` 415, `invalid_request` 422, `rate_limited` 429, `internal_error` 500, `service_unavailable` 503, sinon `http_<statut>` |
 
 ## Limite d'essais biométriques par client
 
 - Au plus `CLIENT_MAX_FAILED_VERIFICATIONS` (3) échecs biométriques par **client**,
   tous défis confondus, depuis le dernier succès. Une erreur de capture
-  (`INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `FINGERPRINT_UNREADABLE`)
+  (`INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `MULTIPLE_FACES`, `FINGERPRINT_UNREADABLE`)
   compte comme un échec ; une erreur côté serveur (`TEMPLATE_INTEGRITY`,
   `SECRET_INTEGRITY`, `MODEL_ERROR`, 5xx…) ne compte pas. Un succès remet le compteur à zéro.
 - Le seuil atteint : le défi en cours passe à `blocked`, puis `/auth/challenge` (et

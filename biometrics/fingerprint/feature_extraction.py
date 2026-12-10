@@ -4,22 +4,34 @@ import numpy as np
 
 from biometrics.config import FINGERPRINT_TEMPLATE_VERSION
 from biometrics.errors import InvalidTemplateError
+from .enhancement import enhance_ridges, orientation_field
 from .preprocessing import preprocess_fingerprint
 from .quality import assess_fingerprint_quality
 
 
 def extract_fingerprint_embedding(fingerprint_image: bytes) -> np.ndarray:
+    """1024 valeurs : 256 blocs 8x8 x 4 descripteurs sur l'image à crêtes améliorées.
+
+    Descripteurs d'un bloc : cos(2θ) et sin(2θ) pondérés par la cohérence (champ
+    d'orientation, peu sensible à un décalage), moyenne et écart-type de l'image
+    améliorée par banc de Gabor (écart-type centré sur 1).
+    """
     image = preprocess_fingerprint(fingerprint_image)
     assess_fingerprint_quality(image)
+    enhanced = enhance_ridges(image)
+    angle, coherence = orientation_field(image)
+    cos2 = coherence * np.cos(2.0 * angle)
+    sin2 = coherence * np.sin(2.0 * angle)
     features = []
     for row in range(0, 128, 8):
         for column in range(0, 128, 8):
-            block = image[row: row + 8, column: column + 8]
+            window = (slice(row, row + 8), slice(column, column + 8))
+            block = enhanced[window]
             features.extend([
+                float(cos2[window].mean()),
+                float(sin2[window].mean()),
                 float(block.mean()),
-                float(block.std()),
-                float(np.abs(np.diff(block, axis=0)).mean()),
-                float(np.abs(np.diff(block, axis=1)).mean()),
+                float(block.std()) - 1.0,
             ])
     return np.asarray(features, dtype=np.float32)
 

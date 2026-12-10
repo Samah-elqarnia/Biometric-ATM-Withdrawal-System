@@ -58,6 +58,7 @@ const MESSAGES = {
   invalid_image: 'Image invalide : utilisez un JPEG, PNG ou BMP lisible.',
   low_image_quality: "Qualité d'image insuffisante : choisissez une image plus nette.",
   face_not_detected: "L'image du visage n'est pas exploitable : choisissez-en une autre.",
+  multiple_faces: 'Plusieurs visages sont visibles : une seule personne doit être sur la photo.',
   fingerprint_unreadable: "Empreinte illisible : choisissez une autre image d'empreinte.",
   image_too_large: 'Image trop volumineuse (10 Mio au maximum).',
   payload_too_large: 'Images trop volumineuses (10 Mio au maximum chacune).',
@@ -118,7 +119,7 @@ export function isRateLimited(error) {
 // Codes de capture : l'utilisateur peut choisir d'autres images sur le meme defi
 // (le backend limite le nombre d'essais).
 export const IMAGE_CODES = [
-  'invalid_image', 'low_image_quality', 'face_not_detected', 'fingerprint_unreadable',
+  'invalid_image', 'low_image_quality', 'face_not_detected', 'multiple_faces', 'fingerprint_unreadable',
   'image_too_large', 'payload_too_large', 'empty_image',
 ];
 

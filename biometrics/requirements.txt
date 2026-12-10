@@ -3,3 +3,8 @@ Pillow>=10.0,<13
 pytest>=8.0,<9
 matplotlib>=3.8,<4
 scipy>=1.12,<2
+# Détection de visage (R-057, FACE_DETECTION=required) : cascade Haar fournie dans la roue
+# (Apache-2.0), aucun téléchargement. 4.14.0.94 : la série 5.x n'embarque plus les cascades.
+opencv-python-headless==4.14.0.94
+# TEST uniquement : photos publiques fournies avec scikit-image (astronaut, camera...).
+scikit-image==0.26.0

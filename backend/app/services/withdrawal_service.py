@@ -91,7 +91,8 @@ def _fallback_retry_after(client: Client, now: datetime) -> int | None:
 #: Server-side errors (TEMPLATE_INTEGRITY, SECRET_INTEGRITY, MODEL_ERROR,
 #: INVALID_TEMPLATE, security errors, any 5xx) never count against the client.
 CLIENT_CAPTURE_ERRORS = frozenset({
-    "INVALID_IMAGE", "LOW_IMAGE_QUALITY", "FACE_NOT_DETECTED", "FINGERPRINT_UNREADABLE",
+    "INVALID_IMAGE", "LOW_IMAGE_QUALITY", "FACE_NOT_DETECTED", "MULTIPLE_FACES",
+    "FINGERPRINT_UNREADABLE",
 })
 
 

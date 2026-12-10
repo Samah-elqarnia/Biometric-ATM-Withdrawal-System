@@ -22,6 +22,7 @@ models/*.pt
 *.p12
 *.crt
 certs/
+certs-client/
 *.jpg
 *.jpeg
 *.png
@@ -51,3 +52,12 @@ docs/phase2_*
 !docs/presentation/**
 !docs/captures/
 !docs/captures/**
+
+# TLS interne de TEST (deploy/gen-internal-certs.sh) : repertoire entier, jamais versionne
+deploy/internal-certs/
+
+# e2e Playwright (dependances, navigateurs, rapports : jamais versionnes)
+e2e/node_modules/
+e2e/test-results/
+e2e/playwright-report/
+!docs/Bilan_projet_GroupeNUM.pdf

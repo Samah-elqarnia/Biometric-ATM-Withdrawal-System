@@ -4,7 +4,7 @@
 #   deploy/compose-smoke.sh
 #
 # Prerequis : pile demarree (docker compose up -d, tous les services healthy), .env present,
-# certificats de test (deploy/nginx/gen-certs.sh), curl, openssl, docker, et un python avec le
+# certificats de test (deploy/nginx/gen-certs.sh et deploy/gen-internal-certs.sh), curl, openssl, docker, et un python avec le
 # depot importable (par defaut .venv/bin/python, sinon python3 ; variable PYTHON) pour generer
 # des captures SYNTHETIQUES et calculer le code TOTP. Aucun secret en dur : lu dans .env (jamais
 # affiche). Le script ne cree que des clients fictifs (CNIE SMOKE-...) dans la base de
@@ -24,6 +24,8 @@ ENVFILE="${ENVFILE:-$ROOT/.env}"
 [ -r "$ENVFILE" ] || { echo "$ENVFILE introuvable : lancer deploy/gen-env.sh" >&2; exit 2; }
 CA="${CA:-$ROOT/deploy/nginx/certs/ca.crt}"
 [ -r "$CA" ] || { echo "$CA introuvable : lancer deploy/nginx/gen-certs.sh" >&2; exit 2; }
+ICA="${INTERNAL_CERTS:-$ROOT/deploy/internal-certs}"
+[ -r "$ICA/ca.crt" ] || { echo "$ICA/ca.crt introuvable : lancer deploy/gen-internal-certs.sh" >&2; exit 2; }
 
 # Lecture de cles precises dans .env (sans source, sans eval).
 envval() { grep -m1 "^$1=" "$ENVFILE" | cut -d= -f2- | sed -e "s/^'//" -e "s/'\$//"; }
@@ -66,6 +68,9 @@ done
 mig="$(dc ps -a -q migrate 2>/dev/null)"
 eq "migrate termine avec le code 0" "exited 0" "$([ -n "$mig" ] && docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$mig")"
 
+tli="$(dc ps -a -q tls-init 2>/dev/null)"
+eq "tls-init termine avec le code 0" "exited 0" "$([ -n "$tli" ] && docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$tli")"
+
 echo "== 1. HTTPS et redirection"
 eq "GET /agency/ (certificat verifie par ca.crt)" 200 "$(c "$BASE/agency/")"
 eq "GET /atm/" 200 "$(c "$BASE/atm/")"
@@ -92,7 +97,8 @@ if ! "$PYTHON" -W ignore::UserWarning -c "
 import sys
 from biometrics.evaluation.experiments import generate_capture as g
 d=sys.argv[1]
-for name,ident,cap in (('a_enr',101,1000),('a_ver',101,1001),('b_enr',102,1000),('bad',155,1)):
+# Graines = essais de l'evaluation (voir deploy/make-demo-fixtures.py) : A = indice 20 (capture 0 puis 1), B = indice 21, bad = indice 39 capture 1.
+for name,ident,cap in (('a_enr',120,1200),('a_ver',120,1201),('b_enr',121,1210),('bad',139,1391)):
     for mod,short in (('face','face'),('fingerprint','fp')):
         open(f'{d}/{name}_{short}.png','wb').write(g(ident,cap,mod))
 " "$IMG"; then echo "generation des captures impossible (PYTHON=$PYTHON doit importer biometrics)" >&2; exit 2; fi
@@ -220,6 +226,112 @@ eq "le backend voit l'IP du client transmise par nginx, pas celle de nginx (--pr
 nlog="$(dc logs --no-log-prefix --since "$since" nginx 2>/dev/null | grep '/api/auth/me' | tail -1)"
 echo "       journal nginx : $nlog"
 eq "journal nginx : IP forgee absente" yes "$(echo "$nlog" | grep -qE '6\.6\.6\.6|7\.7\.7\.7|8\.8\.8\.8' && echo no || echo yes)"
+
+echo "== 9. TLS interne (R-101) : PostgreSQL, backend, signer"
+# 9a. PostgreSQL : chaque connexion reseau (client_addr non nul) est en TLS ; aucune en clair.
+PSQL=(dc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "$0"')
+n_ssl="$("${PSQL[@]}" "select count(*) from pg_stat_ssl s join pg_stat_activity a using (pid) where a.client_addr is not null and s.ssl" 2>/dev/null | tr -d '[:space:]')"
+n_clear="$("${PSQL[@]}" "select count(*) from pg_stat_ssl s join pg_stat_activity a using (pid) where a.client_addr is not null and not s.ssl" 2>/dev/null | tr -d '[:space:]')"
+if [ "${n_ssl:-0}" -ge 1 ] 2>/dev/null; then ok "pg_stat_ssl : $n_ssl connexion(s) backend/migrate en TLS (ssl=true)"; else bad "pg_stat_ssl : aucune connexion TLS ('$n_ssl')"; fi
+eq "pg_stat_ssl : connexions reseau sans TLS" 0 "$n_clear"
+eq "  version TLS negociee >= 1.2" yes "$("${PSQL[@]}" "select case when count(*)>0 and bool_and(s.version in ('TLSv1.2','TLSv1.3')) then 'yes' else 'no' end from pg_stat_ssl s join pg_stat_activity a using (pid) where a.client_addr is not null" 2>/dev/null | tr -d '[:space:]')"
+eq "PostgreSQL : ssl=on" on "$("${PSQL[@]}" "show ssl" 2>/dev/null | tr -d '[:space:]')"
+eq "cle PostgreSQL : mode 600, proprietaire postgres" "600 postgres" "$(dc exec -T db stat -c '%a %U' /tls/server.key 2>/dev/null | tr -d '\r')"
+eq "cle backend : mode 600, uid 10001" "600 10001" "$(dc exec -T backend python -c "import os;s=os.stat('/tls/server.key');print(oct(s.st_mode)[-3:],s.st_uid)" 2>/dev/null)"
+eq "backend : DATABASE_URL en sslmode=verify-full" yes "$(dc exec -T backend python -c "import os;print('yes' if 'sslmode=verify-full' in os.environ['DATABASE_URL'] else 'no')" 2>/dev/null)"
+PYDB='import os,sys,psycopg
+url=os.environ["DATABASE_URL"].split("?")[0].replace("postgresql+psycopg://","postgresql://")
+try:
+    psycopg.connect(url+"?sslmode="+sys.argv[1], connect_timeout=5).close(); print("connected")
+except Exception as e:
+    print("refused")'
+eq "backend -> db en clair (sslmode=disable) : refuse par pg_hba (hostssl)" refused "$(dc exec -T backend python -c "$PYDB" disable 2>/dev/null)"
+eq "backend -> db verify-full avec la CA interne : connecte" connected "$(dc exec -T backend python -c "$PYDB" 'verify-full&sslrootcert=/tls/ca.crt' 2>/dev/null)"
+eq "backend -> db verify-full SANS la CA interne : refuse (certificat non approuve)" refused "$(dc exec -T backend python -c "$PYDB" verify-full 2>/dev/null)"
+# 9b. backend et signer : TLS verifie, clair refuse.
+PYGET='import socket,ssl,sys
+host,port,ca=sys.argv[1],int(sys.argv[2]),sys.argv[3]
+ctx=ssl.create_default_context(cafile=ca) if ca!="-" else ssl.create_default_context()
+try:
+    with socket.create_connection((host,port),timeout=4) as r, ctx.wrap_socket(r,server_hostname=host) as t: print("tls-ok",t.version())
+except ssl.SSLCertVerificationError: print("cert-refused")
+except Exception as e: print("error")'
+eq "backend -> https://atm-signer:8080 avec la CA interne : certificat verifie" "tls-ok" "$(dc exec -T backend python -c "$PYGET" atm-signer 8080 /tls/ca.crt 2>/dev/null | cut -d' ' -f1)"
+eq "backend -> atm-signer sans la CA interne : certificat refuse" cert-refused "$(dc exec -T backend python -c "$PYGET" atm-signer 8080 - 2>/dev/null)"
+eq "signer -> https://backend:8000 avec la CA interne : certificat verifie" "tls-ok" "$(dc exec -T atm-signer node -e "const fs=require('fs');const s=require('tls').connect({host:'backend',port:8000,servername:'backend',ca:fs.readFileSync('/tls/ca.crt')},()=>{console.log(s.authorized?'tls-ok':'cert-refused');process.exit(0)});s.on('error',()=>{console.log('cert-refused');process.exit(0)})" 2>/dev/null)"
+eq "signer -> backend sans la CA interne : certificat refuse" cert-refused "$(dc exec -T atm-signer node -e "const s=require('tls').connect({host:'backend',port:8000,servername:'backend'},()=>{console.log('tls-ok');process.exit(0)});s.on('error',()=>{console.log('cert-refused');process.exit(0)})" 2>/dev/null)"
+eq "signer -> backend avec un mauvais nom (SAN) : refuse" cert-refused "$(dc exec -T atm-signer node -e "const fs=require('fs');const s=require('tls').connect({host:'backend',port:8000,servername:'atm-signer',ca:fs.readFileSync('/tls/ca.crt')},()=>{console.log('tls-ok');process.exit(0)});s.on('error',()=>{console.log('cert-refused');process.exit(0)})" 2>/dev/null)"
+# Client TLS du conteneur nginx (busybox wget + ssl_client) : il VERIFIE le certificat ; l'AC interne
+# se donne par SSL_CERT_FILE (le meme fichier que celui de proxy_ssl_trusted_certificate).
+# nx_wget AVEC_CA URL [options wget] : affiche la sortie puis RC=<code> (RC=exec si docker exec echoue).
+nx_wget() {
+  local ca="$1" url="$2"; shift 2
+  local envv=(); [ "$ca" = ca ] && envv=(SSL_CERT_FILE=/etc/nginx/internal-ca.crt)
+  dc exec -T nginx env "${envv[@]}" sh -c 'o=$(wget -T 3 -O /dev/null "$@" 2>&1); r=$?; echo "$o"; echo "RC=$r"' _ "$url" "$@" 2>/dev/null \
+    || echo "RC=exec"
+}
+rc_of() { sed -n 's/^RC=//p' <<<"$1" | tail -1; }
+# Refus en clair : RC non nul ET signature d'echec connue ET aucune ligne de statut HTTP.
+PLAIN_SIG='error getting response|Resource temporarily unavailable|Invalid argument|Connection reset|Connection refused|bad header|Empty reply'
+plain_refused() {
+  local out="$1" rc; rc="$(rc_of "$out")"
+  if [ -n "$rc" ] && [ "$rc" != 0 ] && [ "$rc" != exec ] && grep -qE "$PLAIN_SIG" <<<"$out" && ! grep -qE 'HTTP/1\.[01] [0-9]{3}|saved' <<<"$out"; then echo refused; else echo "not-refused(rc=$rc)"; fi
+}
+# Temoins positifs : le MEME client, sur HTTPS avec l'AC interne, joint les memes services.
+out="$(nx_wget ca https://backend:8000/openapi.json)"
+eq "temoin : nginx -> https://backend:8000 avec l'AC interne (wget, memes conteneur et client)" 0 "$(rc_of "$out")"
+out="$(nx_wget ca https://atm-signer:8080/auth/challenge --post-data='{}')"
+eq "temoin : nginx -> https://atm-signer:8080 avec l'AC interne : TLS etabli, reponse applicative 415" yes "$(grep -q 'HTTP/1.1 415' <<<"$out" && echo yes || echo no)"
+out="$(nx_wget ca http://atm-signer:8080/auth/challenge --post-data='{}')"
+eq "nginx -> atm-signer en HTTP clair : refuse (echec connu, aucune reponse HTTP)" refused "$(plain_refused "$out")"
+out="$(nx_wget ca http://backend:8000/openapi.json)"
+eq "nginx -> backend en HTTP clair : refuse (echec connu, aucune reponse HTTP)" refused "$(plain_refused "$out")"
+out="$(nx_wget none https://backend:8000/openapi.json)"
+eq "nginx -> backend HTTPS SANS l'AC interne : certificat refuse" yes "$([ "$(rc_of "$out")" != 0 ] && grep -q 'certificate verify failed' <<<"$out" && echo yes || echo no)"
+BIP="$(docker inspect -f '{{(index .NetworkSettings.Networks "atmdemo_internal").IPAddress}}' "$(dc ps -q backend)")"
+out="$(nx_wget ca "https://$BIP:8000/openapi.json")"
+eq "nginx -> backend par son IP (hors SAN), avec l'AC : nom refuse" yes "$([ "$(rc_of "$out")" != 0 ] && grep -q 'certificate verify failed' <<<"$out" && echo yes || echo no)"
+
+# Comportement du module proxy de nginx (proxy_ssl_verify on) : nginx jetables, MEME
+# conf/upstream-tls.conf que la production, sur le reseau internal, devant le vrai backend.
+# Seul varie l'AC montee ou proxy_ssl_name. Attendu : 200 (bonne AC, bon nom), 502 sinon.
+NGIMG="$(docker inspect -f '{{.Config.Image}}' "$(dc ps -q nginx)")"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$TMP/wrong-ca.key" \
+  -out "$TMP/wrong-ca.crt" -days 1 -subj "/CN=autre AC de test" 2>/dev/null
+neg_nginx() {  # $1 libelle court, $2 fichier d'AC, $3 proxy_ssl_name ; affiche le code HTTP vu dans le conteneur
+  local name="smoke-tlsneg-$$-$1" i code=""
+  cat > "$TMP/neg-$1.conf" <<NGX
+events {}
+http {
+  access_log off;
+  error_log /dev/stderr warn;
+  server {
+    listen 8088;
+    location = /healthz { return 200 "ok"; }
+    location / {
+      include /etc/nginx/conf/upstream-tls.conf;
+      proxy_ssl_name $3;
+      proxy_pass https://backend:8000/openapi.json;
+    }
+  }
+}
+NGX
+  docker run -d --rm --name "$name" --network atmdemo_internal --cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID \
+    -v "$TMP/neg-$1.conf:/etc/nginx/nginx.conf:ro" -v "$2:/etc/nginx/internal-ca.crt:ro" "$NGIMG" >/dev/null 2>&1 || { echo start-failed; return; }
+  NEG_CONTAINERS="$NEG_CONTAINERS $name"
+  for i in $(seq 1 20); do docker exec "$name" wget -q -T 2 -O /dev/null http://127.0.0.1:8088/healthz 2>/dev/null && break; sleep 0.5; done
+  code="$(docker exec "$name" sh -c 'wget -T 5 -O /dev/null http://127.0.0.1:8088/ 2>&1' 2>/dev/null | grep -oE 'HTTP/1\.[01] [0-9]{3}|saved' | tail -1)"
+  docker rm -f "$name" >/dev/null 2>&1
+  echo "${code:-none}"
+}
+NEG_CONTAINERS=""
+trap 'rm -rf "$TMP"; [ -z "$NEG_CONTAINERS" ] || docker rm -f $NEG_CONTAINERS >/dev/null 2>&1' EXIT
+eq "nginx jetable, AC interne + nom backend : le proxy TLS fonctionne (temoin)" saved "$(neg_nginx good "$ICA/ca.crt" backend)"
+eq "nginx jetable, AC INCONNUE : proxy_ssl_verify refuse l'amont (502)" "HTTP/1.1 502" "$(neg_nginx badca "$TMP/wrong-ca.crt" backend)"
+eq "nginx jetable, mauvais nom (proxy_ssl_name atm-signer vers backend) : refuse (502)" "HTTP/1.1 502" "$(neg_nginx badname "$ICA/ca.crt" atm-signer)"
+eq "nginx : proxy_ssl_verify on actif" yes "$([ "$(dc exec -T nginx nginx -T 2>/dev/null | grep -c '^proxy_ssl_verify on;')" -ge 1 ] && echo yes || echo no)"
+eq "cles internes sur l'hote : mode 600" "600 600 600" "$(stat -c '%a' "$ICA"/db/server.key "$ICA"/backend/server.key "$ICA"/atm-signer/server.key | tr '\n' ' ' | sed 's/ $//')"
+eq "cle de l'AC interne : absente du depot" yes "$([ ! -e "$ICA/ca.key" ] && echo yes || echo no)"
 
 echo
 echo "Bilan : $pass reussi(s), $failn echec(s)"

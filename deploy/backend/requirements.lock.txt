@@ -1,7 +1,7 @@
 # Dependances d'EXECUTION du backend, versions exactes (Python 3.12).
 # Utilise par deploy/backend/Dockerfile a la place de backend/requirements.txt (bornes larges,
 # non modifie) et de biometrics/ + security/requirements.txt (qui ajoutent des outils de test,
-# matplotlib et scipy inutiles a l'execution). Versions alignees sur celles des tests (.venv),
+# matplotlib inutile a l'execution ; scipy est requis par le pretraitement empreinte). Versions alignees sur celles des tests (.venv),
 # sauf Pillow (11.3.0 ici ; la suite de tests locale utilise 10.2.0).
 # Regeneration : installer les paquets de premier niveau dans python:3.12-slim puis `pip freeze`.
 alembic==1.20.1
@@ -20,6 +20,7 @@ idna==3.21
 Mako==1.4.3
 MarkupSafe==3.0.4
 numpy==2.5.5
+opencv-python-headless==4.14.0.94
 opentelemetry-api==1.46.1
 pillow==11.3.0
 psycopg==3.3.10
@@ -29,6 +30,7 @@ pydantic==2.14.4
 pydantic_core==2.50.5
 PyJWT==2.15.1
 python-multipart==0.0.34
+scipy==1.18.1
 SQLAlchemy==2.1.10
 starlette==1.10.0
 typing-inspection==0.4.5

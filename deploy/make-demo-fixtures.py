@@ -23,13 +23,25 @@ from biometrics.evaluation.experiments import generate_capture  # noqa: E402
 
 MODALITIES = (("visage", "face"), ("empreinte", "fingerprint"))
 
+# Regle de choix des graines (independante des resultats) : on reprend EXACTEMENT les essais
+# de l'evaluation (biometrics.evaluation.experiments.build_dataset) : l'identite d'indice i a la
+# graine 100 + i, sa capture c la graine de capture 1000 + 10 * i + c. Client A = indice 20,
+# client B = indice 21 (les deux premieres identites de la partie TEST), enrolement = capture 0,
+# retrait = capture 1 (paire authentique de l'evaluation) ; « inconnu » = indice 39 (derniere
+# identite de test), capture 1 (essai imposteur de l'evaluation). Les anciennes graines
+# (101/102, captures 1000/1001, 155) n'etaient pas celles de l'evaluation : la paire du client A
+# y tombait dans la queue de la distribution (empreinte 0.8803 < Te).
+def _seeds(index: int, capture: int) -> tuple[int, int]:
+    return 100 + index, 1000 + 10 * index + capture
+
+
 # (prefixe de fichier, graine d'identite, graine de capture, description)
 SETS = (
-    ("clientA_enrolement", 101, 1000, "client A : captures d'enrolement"),
-    ("clientA_retrait", 101, 1001, "client A : nouvelles captures du MEME client (a accepter)"),
-    ("clientB_enrolement", 102, 1000, "client B : captures d'enrolement"),
-    ("clientB_retrait", 102, 1001, "client B : nouvelles captures du MEME client (a accepter)"),
-    ("inconnu", 155, 1, "autre identite synthetique (a refuser)"),
+    ("clientA_enrolement", *_seeds(20, 0), "client A : captures d'enrolement"),
+    ("clientA_retrait", *_seeds(20, 1), "client A : nouvelles captures du MEME client (a accepter)"),
+    ("clientB_enrolement", *_seeds(21, 0), "client B : captures d'enrolement"),
+    ("clientB_retrait", *_seeds(21, 1), "client B : nouvelles captures du MEME client (a accepter)"),
+    ("inconnu", *_seeds(39, 1), "autre identite synthetique (a refuser)"),
 )
 
 

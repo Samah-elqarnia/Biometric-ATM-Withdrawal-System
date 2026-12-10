@@ -18,14 +18,16 @@ from io import BytesIO
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 from biometrics.config import (
     FACE_THRESHOLD, FINGERPRINT_THRESHOLD, FUSION_THRESHOLD, FUSION_WEIGHT,
     MODEL_VERSION,
 )
+from biometrics.errors import BiometricError
 from biometrics.evaluation.metrics import (
     calculate_far_frr_eer, calculate_gated_metrics, compute_gated_roc, compute_roc,
+    eer_from_roc,
 )
 from biometrics.evaluation.roc_curve import write_roc_curve, write_roc_json
 from biometrics.face.feature_extraction import extract_face_embedding
@@ -40,6 +42,13 @@ VALIDATION_IDENTITIES = 20
 CAPTURES_PER_IDENTITY = 3
 NEGATIVE_SAMPLES = 300
 NEGATIVE_SEED = 2026
+# Scenario "degraded_conditions" (additive, see run_degraded_conditions).
+DEGRADATION_SEED = 2027
+FACE_NOISE_SIGMAS = [10.0, 25.0, 50.0, 80.0]      # grey levels, added Gaussian noise
+FACE_BLUR_RADII = [1.0, 2.0, 3.0, 4.0]            # pixels, PIL GaussianBlur radius
+FACE_OCCLUSION_FRACTIONS = [0.10, 0.25, 0.40]     # fraction of the 128 x 128 area
+FINGERPRINT_NOISE_SIGMAS = [10.0, 25.0, 50.0, 80.0]
+FINGERPRINT_CONTRAST_FACTORS = [0.5, 0.25, 0.1, 0.05]  # grey = 128 + factor * (grey - 128)
 WEIGHTS = [round(i / 10, 1) for i in range(1, 10)]
 
 
@@ -76,8 +85,45 @@ def _base_pattern(rng: np.random.Generator, amplitude: float) -> np.ndarray:
     return base
 
 
+def _ridge_pattern(
+    identity_rng: np.random.Generator, capture_rng: np.random.Generator,
+) -> np.ndarray:
+    """Synthetic ridge-like field, NOT a real fingerprint (no minutiae, no core/delta).
+
+    Identity-specific: main orientation, ridge frequency (period about 8-12 px) and a
+    smooth low-frequency phase warp that bends the ridges locally.
+    Per capture: a translation of up to 3 px, a small rotation (+-0.05 rad) and a smooth
+    amplitude modulation (uneven pressure). Pixel noise is added by the caller.
+    """
+    yy, xx = np.mgrid[0:128, 0:128].astype(np.float32)
+    theta = identity_rng.uniform(0.0, np.pi)
+    frequency = identity_rng.uniform(0.085, 0.125)
+    warp = np.zeros((128, 128), dtype=np.float32)
+    for _ in range(3):
+        wx, wy = identity_rng.uniform(-0.02, 0.02, size=2)
+        warp += identity_rng.uniform(1.0, 3.0) * np.sin(
+            2.0 * np.pi * (wx * xx + wy * yy) + identity_rng.uniform(0.0, 2.0 * np.pi)
+        )
+    shift_x, shift_y = capture_rng.uniform(-3.0, 3.0, size=2)
+    theta_capture = theta + capture_rng.uniform(-0.05, 0.05)
+    x, y = xx + shift_x - 64.0, yy + shift_y - 64.0
+    along = x * np.cos(theta_capture) + y * np.sin(theta_capture)
+    ridges = np.sin(2.0 * np.pi * frequency * along + warp)
+    pressure = 1.0 + 0.2 * np.sin(
+        2.0 * np.pi * (capture_rng.uniform(-0.01, 0.01) * xx
+                       + capture_rng.uniform(-0.01, 0.01) * yy)
+        + capture_rng.uniform(0.0, 2.0 * np.pi)
+    )
+    return ridges * pressure
+
+
 def generate_capture(identity_seed: int, capture_seed: int, modality: str) -> bytes:
-    """Synthetic *texture* only; it must not be presented as a face/fingerprint."""
+    """Synthetic *texture* only; it must not be presented as a face/fingerprint.
+
+    The face modality is a sum of smooth sinusoids and Gaussian blobs. The fingerprint
+    modality is an oriented sinusoidal ridge field (see `_ridge_pattern`), so that the
+    ridge-based quality control applies to it.
+    """
     if modality not in ("face", "fingerprint"):
         raise ValueError("Modality must be 'face' or 'fingerprint'")
     offset = 0 if modality == "face" else 1
@@ -87,7 +133,10 @@ def generate_capture(identity_seed: int, capture_seed: int, modality: str) -> by
     )
     amplitude = 65.0 if modality == "face" else 75.0
     noise_sigma = 10.0 if modality == "face" else 14.0
-    base = _base_pattern(base_rng, amplitude)
+    if modality == "face":
+        base = _base_pattern(base_rng, amplitude)
+    else:
+        base = amplitude * _ridge_pattern(base_rng, noise_rng)
     noise = noise_rng.normal(0.0, noise_sigma, size=(128, 128))
     array = np.clip(128.0 + base + noise, 0.0, 255.0).astype(np.uint8)
     output = BytesIO()
@@ -192,13 +241,22 @@ def collect_paired_trials(
         for index, identity in enumerate(identities)
         for probe in range(1, len(identity.face_captures))
     ]
+    impostor = [
+        score(claimed, other, probe)
+        for claimed, other, probe in _impostor_draws(identities)
+    ]
+    return genuine, impostor
+
+
+def _impostor_draws(identities: list[PairedIdentity]) -> list[tuple[int, int, int]]:
+    """(claimed identity, probe identity, probe capture) of the protocol's impostor trials."""
     rng = np.random.default_rng(NEGATIVE_SEED)
-    impostor = []
+    draws = []
     for _ in range(NEGATIVE_SAMPLES):
         claimed, other = rng.choice(len(identities), size=2, replace=False)
         probe = int(rng.integers(1, len(identities[other].face_captures)))
-        impostor.append(score(int(claimed), int(other), probe))
-    return genuine, impostor
+        draws.append((int(claimed), int(other), probe))
+    return draws
 
 
 def _modality(trials: list[Trial], field: str) -> list[float]:
@@ -332,14 +390,303 @@ def run_protocol(
     }
 
 
-def build_results_payload(protocol: dict, dataset_metadata: dict | None = None) -> dict:
+# --------------------------------------------------------------------------- degraded
+def _occlusion_box(fraction: float) -> tuple[int, int, int, int]:
+    """Fixed rectangle (left, top, right, bottom) on the 128 x 128 face image.
+
+    Aspect 2:1 (width = 2 x height), horizontally centred, top edge at row 64 (lower half
+    of the image, where a mask or a hand would sit); area = fraction x 128 x 128 up to
+    rounding. Filled with grey level 0.
+    """
+    height = int(round((fraction * 128 * 128 / 2.0) ** 0.5))
+    width = min(2 * height, 128)
+    left = (128 - width) // 2
+    return left, 64, left + width, min(64 + height, 128)
+
+
+def degrade_capture(image: bytes, kind: str, level: float, rng: np.random.Generator) -> bytes:
+    """Return a degraded PNG copy of a probe capture (grey-level image)."""
+    pixels = Image.open(BytesIO(image)).convert("L")
+    if kind == "noise":
+        array = np.asarray(pixels, dtype=np.float64)
+        array = array + rng.normal(0.0, level, size=array.shape)
+        pixels = Image.fromarray(np.clip(array, 0.0, 255.0).astype(np.uint8), mode="L")
+    elif kind == "blur":
+        pixels = pixels.filter(ImageFilter.GaussianBlur(radius=level))
+    elif kind == "occlusion":
+        array = np.array(pixels)
+        left, top, right, bottom = _occlusion_box(level)
+        array[top:bottom, left:right] = 0
+        pixels = Image.fromarray(array, mode="L")
+    elif kind == "low_contrast":
+        array = 128.0 + level * (np.asarray(pixels, dtype=np.float64) - 128.0)
+        pixels = Image.fromarray(np.clip(np.round(array), 0, 255).astype(np.uint8), mode="L")
+    else:
+        raise ValueError(f"Unknown degradation: {kind}")
+    output = BytesIO()
+    pixels.save(output, format="PNG")
+    return output.getvalue()
+
+
+_KIND_CODES = {"noise": 1, "blur": 2, "occlusion": 3, "low_contrast": 4}
+
+
+def _degraded_embeddings(
+    identities: list[PairedIdentity], modality: str, kind: str, level: float,
+    level_index: int, seed: int,
+) -> dict[tuple[int, int], object]:
+    """Embedding (or the BiometricError class name) of each degraded probe capture."""
+    extract = extract_face_embedding if modality == "face" else extract_fingerprint_embedding
+    captures = (lambda i: i.face_captures) if modality == "face" else (
+        lambda i: i.fingerprint_captures)
+    modality_code = 0 if modality == "face" else 1
+    out: dict[tuple[int, int], object] = {}
+    for index, identity in enumerate(identities):
+        for capture in range(1, len(captures(identity))):
+            rng = np.random.default_rng(
+                [seed, modality_code, _KIND_CODES[kind], level_index, index, capture]
+            )
+            try:
+                out[(index, capture)] = extract(
+                    degrade_capture(captures(identity)[capture], kind, level, rng)
+                )
+            except BiometricError as error:
+                out[(index, capture)] = type(error).__name__
+    return out
+
+
+def _clean_embeddings(identities: list[PairedIdentity], modality: str) -> dict:
+    extract = extract_face_embedding if modality == "face" else extract_fingerprint_embedding
+    out = {}
+    for index, identity in enumerate(identities):
+        captures = identity.face_captures if modality == "face" else identity.fingerprint_captures
+        for capture in range(len(captures)):
+            out[(index, capture)] = extract(captures[capture])
+    return out
+
+
+def _trial_scores(
+    identities: list[PairedIdentity], face_probe: dict, finger_probe: dict,
+    face_enrol: dict, finger_enrol: dict,
+) -> tuple[list, list]:
+    """Per trial: (face score or None, fingerprint score or None, [(modality, rejection)])."""
+    def one(enrolled: int, probe: int, capture: int) -> tuple:
+        face = face_probe[(probe, capture)]
+        finger = finger_probe[(probe, capture)]
+        return (
+            None if isinstance(face, str) else match_embeddings(
+                face_enrol[(enrolled, 0)], face),
+            None if isinstance(finger, str) else match_fingerprints(
+                finger_enrol[(enrolled, 0)], finger),
+            [(modality, value) for modality, value in
+             (("face", face), ("fingerprint", finger)) if isinstance(value, str)],
+        )
+
+    genuine = [
+        one(index, index, capture)
+        for index, identity in enumerate(identities)
+        for capture in range(1, len(identity.face_captures))
+    ]
+    impostor = [one(c, o, p) for c, o, p in _impostor_draws(identities)]
+    return genuine, impostor
+
+
+def _rate(count: int, total: int) -> float | None:
+    return float(count / total) if total else None
+
+
+def _summarise(genuine: list, impostor: list, mode: str, thresholds: dict) -> dict:
+    """Metrics of one condition. mode: 'face', 'fingerprint' or 'fusion'.
+
+    A probe is "not acquired" (failure to acquire, FTA) when quality control raised a
+    biometric error in a modality that the mode uses. FAR and FRR are computed over
+    acquired probes; `frr_including_fta` counts every not-acquired genuine probe as a
+    rejection and `far_over_all_probes` counts every not-acquired impostor probe as a
+    non-acceptance (both over all probes).
+    """
+    def usable(trial: tuple) -> bool:
+        face, finger, _ = trial
+        return {"face": face is not None, "fingerprint": finger is not None,
+                "fusion": face is not None and finger is not None}[mode]
+
+    def refused_by(trial: tuple) -> list[str]:
+        return [f"{modality}:{name}" for modality, name in trial[2]
+                if mode == "fusion" or modality == mode]
+
+    acquired_g = [t for t in genuine if usable(t)]
+    acquired_i = [t for t in impostor if usable(t)]
+
+    def accepted(trial: tuple) -> bool:
+        face, finger, _ = trial
+        if mode == "face":
+            return face >= thresholds["face"]
+        if mode == "fingerprint":
+            return finger >= thresholds["fingerprint"]
+        final = fuse_scores(face, finger, thresholds["weight"])
+        return (face >= thresholds["face"] and finger >= thresholds["fingerprint"]
+                and final >= thresholds["fusion"])
+
+    accepted_g = sum(accepted(t) for t in acquired_g)
+    accepted_i = sum(accepted(t) for t in acquired_i)
+    eer = None
+    if acquired_g and acquired_i:
+        if mode == "fusion":
+            eer = eer_from_roc(compute_gated_roc(
+                [t[0] for t in acquired_g], [t[1] for t in acquired_g],
+                [t[0] for t in acquired_i], [t[1] for t in acquired_i],
+                thresholds["weight"], thresholds["face"], thresholds["fingerprint"],
+            ))
+        else:
+            index = 0 if mode == "face" else 1
+            eer = eer_from_roc(compute_roc(
+                [t[index] for t in acquired_g], [t[index] for t in acquired_i]
+            ))
+    reasons: dict[str, int] = {}
+    for trial in genuine + impostor:
+        if not usable(trial):
+            for name in refused_by(trial):
+                reasons[name] = reasons.get(name, 0) + 1
+    fta_g, fta_i = len(genuine) - len(acquired_g), len(impostor) - len(acquired_i)
+    return {
+        "genuine_probes": len(genuine), "genuine_acquired": len(acquired_g),
+        "impostor_probes": len(impostor), "impostor_acquired": len(acquired_i),
+        "quality_rejected_genuine": fta_g, "quality_rejected_impostor": fta_i,
+        "fta_rate": _rate(fta_g + fta_i, len(genuine) + len(impostor)),
+        "fta_rate_genuine": _rate(fta_g, len(genuine)),
+        "far": _rate(accepted_i, len(acquired_i)),
+        "frr": None if not acquired_g else 1.0 - accepted_g / len(acquired_g),
+        "frr_including_fta": 1.0 - accepted_g / len(genuine),
+        "far_over_all_probes": accepted_i / len(impostor),
+        "eer": eer,
+        "quality_rejection_reasons": dict(sorted(reasons.items())),
+    }
+
+
+def run_degraded_conditions(
+    dataset: list[PairedIdentity], validation_count: int, thresholds: dict,
+    seed: int = DEGRADATION_SEED,
+) -> dict:
+    """Additive scenario: degrade PROBE captures of the test identities only.
+
+    Enrolment captures (capture 0) stay untouched. Impostor trials reuse the protocol's
+    impostor draws (NEGATIVE_SEED), their probe images are degraded the same way. The
+    operating thresholds are those passed in (the validation-selected ones, not
+    recalibrated). Quality control rejections are counted, never dropped silently.
+    """
+    test = dataset[validation_count:]
+    face_enrol = _clean_embeddings(test, "face")
+    finger_enrol = _clean_embeddings(test, "fingerprint")
+    clean_face = {k: v for k, v in face_enrol.items() if k[1] >= 1}
+    clean_finger = {k: v for k, v in finger_enrol.items() if k[1] >= 1}
+
+    def run(face_probe: dict, finger_probe: dict, mode: str) -> dict:
+        genuine, impostor = _trial_scores(
+            test, face_probe, finger_probe, face_enrol, finger_enrol)
+        return _summarise(genuine, impostor, mode, thresholds)
+
+    definitions = {
+        "face": [("noise", "sigma_grey_levels", FACE_NOISE_SIGMAS),
+                 ("blur", "gaussian_radius_px", FACE_BLUR_RADII),
+                 ("occlusion", "area_fraction", FACE_OCCLUSION_FRACTIONS)],
+        "fingerprint": [("noise", "sigma_grey_levels", FINGERPRINT_NOISE_SIGMAS),
+                        ("low_contrast", "contrast_factor", FINGERPRINT_CONTRAST_FACTORS)],
+    }
+    cache: dict[tuple, dict] = {}
+
+    def degraded(modality: str, kind: str, level: float, index: int) -> dict:
+        key = (modality, kind, index)
+        if key not in cache:
+            cache[key] = _degraded_embeddings(test, modality, kind, level, index, seed)
+        return cache[key]
+
+    result: dict = {
+        "baseline_clean": {
+            "face": run(clean_face, clean_finger, "face"),
+            "fingerprint": run(clean_face, clean_finger, "fingerprint"),
+            "fusion": run(clean_face, clean_finger, "fusion"),
+        },
+        "face": {}, "fingerprint": {},
+        "fusion": {"face_degraded_fingerprint_clean": {},
+                   "fingerprint_degraded_face_clean": {}, "both_noise_same_level_index": []},
+    }
+    for modality, kinds in definitions.items():
+        other_clean = clean_finger if modality == "face" else clean_face
+        for kind, parameter, levels in kinds:
+            alone, fused = [], []
+            for index, level in enumerate(levels):
+                probes = degraded(modality, kind, level, index)
+                pair = (probes, clean_finger) if modality == "face" else (clean_face, probes)
+                alone.append({parameter: level, **run(*pair, modality)})
+                fused.append({parameter: level, **run(*pair, "fusion")})
+            result[modality][kind] = alone
+            label = ("face_degraded_fingerprint_clean" if modality == "face"
+                     else "fingerprint_degraded_face_clean")
+            result["fusion"][label][kind] = fused
+    for index, (face_sigma, finger_sigma) in enumerate(
+        zip(FACE_NOISE_SIGMAS, FINGERPRINT_NOISE_SIGMAS)
+    ):
+        entry = run(degraded("face", "noise", face_sigma, index),
+                    degraded("fingerprint", "noise", finger_sigma, index), "fusion")
+        result["fusion"]["both_noise_same_level_index"].append({
+            "face_sigma_grey_levels": face_sigma,
+            "fingerprint_sigma_grey_levels": finger_sigma, **entry,
+        })
+    return {
+        "note": (
+            "Synthetic textures, NOT human faces or fingerprints: these numbers describe "
+            "the behaviour of the descriptors on degraded synthetic patterns only."
+        ),
+        "seed": seed,
+        "seed_usage": (
+            "default_rng([seed, modality(0 face, 1 fingerprint), kind(1 noise, 2 blur, "
+            "3 occlusion, 4 low_contrast), level_index, identity_index, capture]) per probe "
+            "image; only the noise kind draws random numbers."
+        ),
+        "split": "test identities of the protocol; probes degraded, enrolment capture untouched",
+        "impostor_sampling_seed": NEGATIVE_SEED,
+        "trials": {"genuine": result["baseline_clean"]["face"]["genuine_probes"],
+                   "impostor": result["baseline_clean"]["face"]["impostor_probes"]},
+        "thresholds_used": dict(thresholds),
+        "degradations": {
+            "face": {
+                "noise": "additive Gaussian noise, sigma in grey levels (0-255), clipped",
+                "blur": "PIL GaussianBlur, radius in pixels on the 128 x 128 image",
+                "occlusion": (
+                    "grey-0 rectangle, 2:1 width:height, horizontally centred, top edge at "
+                    "row 64, area = fraction x 128 x 128: "
+                    + ", ".join(f"{f}: box(left, top, right, bottom)={_occlusion_box(f)}"
+                                for f in FACE_OCCLUSION_FRACTIONS)
+                ),
+            },
+            "fingerprint": {
+                "noise": "additive Gaussian noise, sigma in grey levels (0-255), clipped",
+                "low_contrast": "grey = 128 + factor x (grey - 128), rounded and clipped",
+            },
+        },
+        "metrics_definition": {
+            "fta": "probe refused by quality control (BiometricError) before scoring",
+            "far_frr": "over acquired probes only, at the thresholds used",
+            "frr_including_fta": "not-acquired genuine probes counted as rejections",
+            "far_over_all_probes": "accepted impostors / all impostor probes",
+            "eer": "FAR == FRR crossing of the degraded acquired scores; null if undefined",
+            "fusion": "a trial is not acquired if either modality is refused; decision is the "
+                      "protocol's AND of face, fingerprint and fused thresholds",
+        },
+        **result,
+    }
+
+
+def build_results_payload(
+    protocol: dict, dataset_metadata: dict | None = None,
+    degraded_conditions: dict | None = None,
+) -> dict:
     metadata = dataset_metadata or {
         "type": "synthetic-demo",
         "origin": "deterministic generated textures; NOT human faces or fingerprints",
         "license": "original generated data, no external data source",
         "consent": "not applicable (no human subjects)",
     }
-    return {
+    payload = {
         "status": "synthetic_demonstration" if metadata["type"] == "synthetic-demo"
                   else "paired_evaluation",
         "executed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -370,7 +717,9 @@ def build_results_payload(protocol: dict, dataset_metadata: dict | None = None) 
         ],
         "limitations": [
             "Synthetic textures cannot establish accuracy on real people.",
-            "Demo-v1 uses pixel descriptors, not face detection, ArcFace or minutiae.",
+            "Face uses a uniform-LBP + HOG histogram descriptor (no ArcFace; detection is opt-in and not exercised by the synthetic textures). Fingerprint uses a "
+            "median filter, Gabor ridge enhancement and orientation-field descriptors, "
+            "not minutiae; its synthetic captures are oriented sinusoidal ridge fields.",
             "No liveness protection (photo/video/fake finger) or population bias study.",
         ],
         "configured_demo_thresholds_at_run": {
@@ -378,6 +727,9 @@ def build_results_payload(protocol: dict, dataset_metadata: dict | None = None) 
             "fusion": FUSION_THRESHOLD, "weight": FUSION_WEIGHT,
         },
     }
+    if degraded_conditions is not None:
+        payload["degraded_conditions"] = degraded_conditions
+    return payload
 
 
 def main() -> None:
@@ -385,6 +737,10 @@ def main() -> None:
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--provenance", type=Path)
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument(
+        "--skip-degraded", action="store_true",
+        help="do not run the additive degraded_conditions scenario (included by default)",
+    )
     args = parser.parse_args()
     if args.manifest:
         if not args.provenance or not args.output_dir:
@@ -397,7 +753,10 @@ def main() -> None:
         dataset, validation_count, metadata = build_dataset(), VALIDATION_IDENTITIES, None
         output_dir = args.output_dir or Path(__file__).resolve().parent / "results"
     protocol = run_protocol(dataset, validation_count)
-    payload = build_results_payload(protocol, metadata)
+    degraded = None if args.skip_degraded else run_degraded_conditions(
+        dataset, validation_count, protocol["thresholds"]
+    )
+    payload = build_results_payload(protocol, metadata, degraded)
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "metrics.json").write_text(
         json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

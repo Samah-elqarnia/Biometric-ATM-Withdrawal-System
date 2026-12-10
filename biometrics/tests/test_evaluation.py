@@ -137,3 +137,123 @@ def test_private_manifest_requires_provenance_and_identity_disjointness(tmp_path
         writer.writerow({**rows[0], "split": "test"})
     with pytest.raises(ValueError, match="cross splits"):
         load_manifest(manifest, provenance)
+
+
+# ---- L3: additive scenario "degraded_conditions" -----------------------------------------
+from biometrics.evaluation.experiments import (  # noqa: E402
+    DEGRADATION_SEED, degrade_capture, run_degraded_conditions,
+)
+
+_THRESHOLDS = {"weight": FUSION_WEIGHT, "face": FACE_THRESHOLD,
+               "fingerprint": FINGERPRINT_THRESHOLD, "fusion": FUSION_THRESHOLD}
+
+
+@pytest.fixture(scope="module")
+def small_dataset():
+    return build_dataset(n_identities=8)
+
+
+@pytest.fixture(scope="module")
+def degraded_small(small_dataset):
+    return run_degraded_conditions(small_dataset, 4, _THRESHOLDS)
+
+
+def test_degraded_conditions_same_seed_is_identical(small_dataset, degraded_small):
+    again = run_degraded_conditions(small_dataset, 4, _THRESHOLDS, seed=DEGRADATION_SEED)
+    assert again == degraded_small
+
+
+def test_degraded_conditions_different_seed_changes_the_noise_scores(small_dataset, degraded_small):
+    other = run_degraded_conditions(small_dataset, 4, _THRESHOLDS, seed=DEGRADATION_SEED + 1)
+    assert other != degraded_small
+    assert other["seed"] == DEGRADATION_SEED + 1
+    # Deterministic degradations (blur, occlusion, contrast) do not depend on the seed.
+    assert other["face"]["blur"] == degraded_small["face"]["blur"]
+    assert other["face"]["occlusion"] == degraded_small["face"]["occlusion"]
+    assert other["fingerprint"]["low_contrast"] == degraded_small["fingerprint"]["low_contrast"]
+    assert other["face"]["noise"] != degraded_small["face"]["noise"]
+
+
+def test_degraded_conditions_structure(degraded_small):
+    d = degraded_small
+    assert set(d) >= {"note", "seed", "thresholds_used", "degradations", "baseline_clean",
+                      "face", "fingerprint", "fusion", "impostor_sampling_seed", "trials"}
+    assert "synthetic" in d["note"].lower()
+    assert d["thresholds_used"] == _THRESHOLDS
+    assert set(d["face"]) == {"noise", "blur", "occlusion"}
+    assert set(d["fingerprint"]) == {"noise", "low_contrast"}
+    assert all(len(levels) >= 3 for kind in (d["face"], d["fingerprint"])
+               for levels in kind.values())
+    assert set(d["fusion"]) == {"face_degraded_fingerprint_clean",
+                                "fingerprint_degraded_face_clean",
+                                "both_noise_same_level_index"}
+    entry = d["face"]["blur"][0]
+    assert set(entry) >= {
+        "genuine_probes", "genuine_acquired", "impostor_probes", "impostor_acquired",
+        "quality_rejected_genuine", "quality_rejected_impostor", "fta_rate", "far", "frr",
+        "frr_including_fta", "far_over_all_probes", "eer", "quality_rejection_reasons",
+    }
+    for modality in ("face", "fingerprint"):
+        for levels in d[modality].values():
+            for level in levels:
+                assert level["genuine_acquired"] + level["quality_rejected_genuine"] == (
+                    level["genuine_probes"])
+                assert level["impostor_acquired"] + level["quality_rejected_impostor"] == (
+                    level["impostor_probes"])
+
+
+def test_degraded_baseline_matches_the_protocol_without_degradation(small_dataset, degraded_small):
+    protocol = run_protocol(small_dataset, 4)
+    for modality in ("face", "fingerprint", "fusion"):
+        base = degraded_small["baseline_clean"][modality]
+        # Thresholds are the validation-selected ones in the protocol; compare only if equal.
+        if protocol["thresholds"] == _THRESHOLDS:
+            assert base["far"] == protocol["test"][modality]["far"]
+            assert base["frr"] == protocol["test"][modality]["frr"]
+        assert base["fta_rate"] == 0.0 and base["frr_including_fta"] == base["frr"]
+
+
+def test_degraded_extreme_low_contrast_is_counted_as_failure_to_acquire(degraded_small):
+    entry = degraded_small["fingerprint"]["low_contrast"][-1]
+    assert entry["contrast_factor"] == 0.05
+    assert entry["fta_rate"] == 1.0
+    assert entry["far"] is None and entry["frr"] is None and entry["eer"] is None
+    assert entry["frr_including_fta"] == 1.0
+    assert entry["quality_rejection_reasons"]["fingerprint:LowImageQualityError"] > 0
+
+
+def test_degrade_capture_touches_only_the_requested_pixels():
+    import numpy as np
+    from io import BytesIO
+    from PIL import Image
+    original = generate_capture(100, 1000, "face")
+    out = degrade_capture(original, "occlusion", 0.25, np.random.default_rng(0))
+    a = np.asarray(Image.open(BytesIO(original)))
+    b = np.asarray(Image.open(BytesIO(out)))
+    changed = (a != b)
+    assert 0.0 < changed.mean() <= 0.25 + 1e-9
+    assert not changed[:64].any()  # occlusion box starts at row 64
+    with pytest.raises(ValueError):
+        degrade_capture(original, "unknown", 1.0, np.random.default_rng(0))
+
+
+def test_committed_metrics_contain_the_degraded_conditions_block_additively():
+    file = Path(__file__).resolve().parents[1] / "evaluation/results/metrics.json"
+    report = json.loads(file.read_text(encoding="utf-8"))
+    block = report["degraded_conditions"]
+    assert block["seed"] == DEGRADATION_SEED
+    assert block["thresholds_used"] == {
+        "weight": FUSION_WEIGHT, "face": FACE_THRESHOLD,
+        "fingerprint": FINGERPRINT_THRESHOLD, "fusion": FUSION_THRESHOLD,
+    }
+    assert "synthetic" in block["note"].lower()
+    # The protocol keys and the clean baseline of the scenario agree.
+    for modality in ("face", "fingerprint", "fusion"):
+        assert block["baseline_clean"][modality]["far"] == report["test_results"][modality]["far"]
+        assert block["baseline_clean"][modality]["frr"] == report["test_results"][modality]["frr"]
+    assert "legacy_single_modality_olivetti_socofing" in report
+
+
+def test_build_results_payload_without_scenario_has_no_degraded_key(small_dataset):
+    payload = build_results_payload(run_protocol(small_dataset, 4))
+    assert "degraded_conditions" not in payload
