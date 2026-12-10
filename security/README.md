@@ -259,7 +259,7 @@ d'impact (finalité, base légale, minimisation) :
 - Biométrie **synthétique** (aucun modèle appris, aucune donnée réelle, FAR = FRR = EER = 0 sur
   données synthétiques) ; PKI de **test** seulement (pas de révocation ni de rotation) ; pas de mTLS
   interne ; la chaîne de requête du DAB n'est pas signée (refusée en amont). Les points biométriques
-  R-036, R-037, R-039, R-040, R-057, S-014 et S-050 restent ouverts (voir `AUDIT.md`).
+  S-014 reste ouvert ; R-036, R-037, R-057 et S-050 sont traités au lot L1 (voir `AUDIT.md`).
 - Les seuils biometrics restent des valeurs de démonstration : la sécurité
   applicative ne compense pas un détecteur non réel (voir
   `docs/security_handoff.md`).

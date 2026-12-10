@@ -24,7 +24,7 @@ Le jeu est utilisé sans associer artificiellement les identités visage à des 
 
 La version actuelle ne télécharge pas de modèle neuronal. Elle fournit une mise en oeuvre déterministe pour tests académiques :
 
-- Visage : embeddings normalisés issus d'une image visage convertie en niveaux de gris.
+- Visage (`face-lbphog-v1`) : détection optionnelle (cascade Haar fournie dans la roue OpenCV, aucun téléchargement), puis histogrammes LBP uniformes (3776 valeurs) et HOG (1764 valeurs) sur une grille 8 × 8, choisis sur la validation parmi LBP / HOG / LBP+HOG (non réversible). Aucun modèle ArcFace/FaceNet : les modèles préentraînés courants (insightface, etc.) ont des licences non commerciales, leur somme de contrôle ne peut pas être vérifiée ici et les données de démonstration sont des textures, pas des visages.
 - Empreinte : statistiques normalisées de blocs 8×8.
 
 Cette implémentation est reproductible mais ne constitue pas un modèle biométrique de production. Une implémentation ArcFace/FaceNet ou un modèle d'empreinte certifié peut remplacer les extracteurs tout en conservant les fonctions publiques de `biometrics.api`.

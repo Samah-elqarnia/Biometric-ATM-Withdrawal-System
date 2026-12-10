@@ -121,7 +121,7 @@ N'affichez ni ne photographiez cette valeur pendant une capture d'écran.
 
 Les « photos » de la démonstration sont des PNG 128 x 128 en niveaux de gris produits par la
 fonction `generate_capture` de `biometrics/evaluation/experiments.py` (étudiant 1) : une texture de
-base déterminée par une graine d'identité (pour l'empreinte : un champ de crêtes sinusoïdal orienté, avec orientation et fréquence propres à l'identité, exigé par le contrôle qualité des crêtes), plus un bruit déterminé par une graine de capture. Deux
+base déterminée par une graine d'identité (pour l'empreinte : un champ de crêtes sinusoïdal orienté, avec orientation et fréquence propres à l'identité, exigé par le contrôle qualité des crêtes), plus un bruit déterminé par une graine de capture. Les graines sont celles des essais de l'évaluation (A et B : deux premières identités de la partie test, enrôlement = capture 0, retrait = capture 1 ; « inconnu » : dernière identité de test) ; l'ancien choix (101, 102, 155) tombait, pour le client A, dans la queue de la distribution (empreinte 0.8803 < Te). Deux
 captures de la **même** identité se ressemblent (score élevé), deux identités différentes non.
 Aucune donnée personnelle ni jeu de données externe n'intervient. Le script
 `deploy/make-demo-fixtures.py` les écrit sans modifier ce code :
@@ -138,11 +138,21 @@ Les fichiers sont identiques à chaque exécution (graines fixes). **Vérifié**
 
 | Fichiers (`..._visage.png` et `..._empreinte.png`) | Graine d'identité | Usage |
 |---|---|---|
-| `clientA_enrolement_*` | 101 | enrôlement du client A |
-| `clientA_retrait_*` | 101 | retrait du client A (même identité : acceptation attendue) |
-| `clientB_enrolement_*` | 102 | enrôlement du client B |
-| `clientB_retrait_*` | 102 | retrait du client B (acceptation attendue) |
-| `inconnu_*` | 155 | identité différente : refus attendu |
+| `clientA_enrolement_*` | 120 (indice 20 de l'évaluation, capture 0) | enrôlement du client A |
+| `clientA_retrait_*` | 120 (capture 1) | retrait du client A (même identité : acceptation attendue) |
+| `clientB_enrolement_*` | 121 (indice 21, capture 0) | enrôlement du client B |
+| `clientB_retrait_*` | 121 (capture 1) | retrait du client B (acceptation attendue) |
+| `inconnu_*` | 139 (indice 39, capture 1) | identité différente : refus attendu |
+
+**Détection de visage (`FACE_DETECTION`).** Ces « photos » sont des textures : un vrai détecteur
+n'y trouve aucun visage. La détection (cascade Haar OpenCV, R-057) est donc **désactivée par
+défaut** (`FACE_DETECTION=off`, visible dans `GET /admin/status`, `features.FACE_DETECTION`) et la
+démonstration fonctionne telle quelle. Avec `FACE_DETECTION=required` toutes les captures de ce
+tableau sont refusées (422 `FACE_NOT_DETECTED`) : ce mode est réservé à des photos réelles, avec un seul
+visage (deux visages : 422 `MULTIPLE_FACES`). Le gabarit visage est `face-lbphog-v1` ; les gabarits
+enrôlés avant le lot L1 (`face-demo-v1`) sont invalides et doivent être ré-enrôlés. Seuils démo :
+Tv = 0.9781, Te = 0.9072, Tf = 0.9378 (scores visage compressés près de 1, voir
+`biometrics/README.md`).
 
 Dans les fenêtres de sélection de fichiers des interfaces, ouvrez ce dossier. Ne téléversez jamais
 de vraie photo ni de vraie empreinte.
@@ -512,7 +522,7 @@ fictifs). Recadrer ou flouter l'identifiant interne des clients.
 
 ## 13. Limites
 
-- Biométrie **synthétique** : pas de vrai modèle facial, pas de détection de vivacité, aucune
+- Biométrie **synthétique** : pas de vrai modèle facial (descripteur LBP+HOG ; détection de visage implémentée mais opt-in, non exercée par ces textures), pas de détection de vivacité, aucune
   validation représentative. Les résultats d'acceptation et de refus montrent le fonctionnement du
   système, pas sa précision.
 - Aucune étape d'interface web n'a été exécutée dans un navigateur pour ce document : voir les

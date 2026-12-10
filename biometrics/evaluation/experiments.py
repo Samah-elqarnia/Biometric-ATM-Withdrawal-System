@@ -410,7 +410,7 @@ def build_results_payload(protocol: dict, dataset_metadata: dict | None = None) 
         ],
         "limitations": [
             "Synthetic textures cannot establish accuracy on real people.",
-            "Face uses pixel descriptors (no detection, no ArcFace). Fingerprint uses a "
+            "Face uses a uniform-LBP + HOG histogram descriptor (no ArcFace; detection is opt-in and not exercised by the synthetic textures). Fingerprint uses a "
             "median filter, Gabor ridge enhancement and orientation-field descriptors, "
             "not minutiae; its synthetic captures are oriented sinusoidal ridge fields.",
             "No liveness protection (photo/video/fake finger) or population bias study.",

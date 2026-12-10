@@ -168,6 +168,8 @@ services:
       TOTP_THRESHOLD_DH: ${TOTP_THRESHOLD_DH:-1000}
       DEMO_INITIAL_BALANCE: ${DEMO_INITIAL_BALANCE:-5000.00}
       ENABLE_EVALUATION_METRICS: ${ENABLE_EVALUATION_METRICS:-0}
+      # off (defaut) : captures synthetiques acceptees ; required : un seul vrai visage exige (R-057).
+      FACE_DETECTION: ${FACE_DETECTION:-off}
       # Pas de CORS_ORIGINS : un seul origine HTTPS (nginx). Pas de ATM_SECRET : le backend lit ATM_KEYS.
     depends_on:
       db:

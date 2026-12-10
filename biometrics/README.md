@@ -22,20 +22,61 @@ Entrée : octets PNG/JPEG/BMP, au plus 10 Mio, dimensions entre 32 et 4096
 pixels/axe (256–2048 recommandé). Images très floues, très sombres ou
 surexposées et images vides sont rejetées. Les exceptions `BiometricError`
 portent un code (`INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`,
-`FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE`, `MODEL_ERROR`).
+`MULTIPLE_FACES`, `FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE`, `MODEL_ERROR`).
 **Le backend doit retenir les scores côté serveur** ; il ne renvoie que la
 décision, jamais les gabarits.
 
 Les gabarits sont des octets JSON UTF-8 avec `type`, `model_version`
-(`face-demo-v1` ou `fingerprint-gabor-v1`) et `embedding` (1024 nombres finis).
+(`face-lbphog-v1` ou `fingerprint-gabor-v1`) et `embedding` (5540 nombres finis pour le visage,
+1024 pour l'empreinte).
 Ils ne contiennent aucune image, mais restent des données biométriques
 potentiellement sensibles : le backend doit les chiffrer avant stockage.
 Une version incompatible ou un vecteur malformé est rejeté.
 
 ## Modèle et décision
 
-- Visage **démo** : image normalisée 128 × 128, contrôle grossier de région
-  (PAS de détection/alignement facial réel), vecteur pixel 32 × 32.
+- Visage **démo** (`face-lbphog-v1`) : image normalisée 128 × 128, puis concaténation de
+  deux descripteurs de statistiques locales sur une grille 8 × 8 de cellules de 16 × 16 pixels,
+  chacun normalisé L2 et pondéré par 1/racine(2) : LBP uniforme (8 voisins, rayon 1, 59 classes,
+  histogramme de cellule normalisé L1 puis racine carrée) = 3776 valeurs, et HOG (9 orientations
+  non signées, blocs 2 × 2 cellules normalisés L2) = 1764 valeurs ; total 5540 valeurs arrondies à
+  6 décimales, en numpy seul. Ce n'est **pas** un modèle de reconnaissance. Il remplace le vecteur
+  pixel 32 × 32 (`face-demo-v1`), qui était l'image sous-échantillonnée donc reconstructible
+  (S-050) : la position des pixels dans une cellule et leurs niveaux de gris sont perdus (test :
+  `biometrics/tests/test_face_descriptor.py`, la reconstruction par reshape/agrandissement ne
+  corrèle pas mieux avec l'image source qu'avec une image sans rapport, borne = moyenne nulle + 3
+  erreurs standard, inchangée entre candidats ; le même contrôle détecte bien l'ancienne
+  miniature). Une version incompatible est rejetée : **les gabarits `face-demo-v1` et
+  `face-lbp-v1` sont invalides, ré-enrôlement obligatoire** (`INVALID_TEMPLATE`).
+  Choix du descripteur, auditable : critère fixé AVANT l'exécution = séparation de validation
+  `min(authentiques) - max(imposteurs)` (40 authentiques, 300 imposteurs de la partie validation
+  uniquement ; la partie test n'a pas servi). Résultats : LBP 0.9629 / 0.9626 -> **0.0003**
+  (d' = 2.64) ; HOG 0.9951 / 0.9928 -> **0.0023** (d' = 2.28) ; LBP+HOG 0.9793 / 0.9769 ->
+  **0.0024** (d' = 2.42). LBP+HOG retenu par le critère ; l'écart avec HOG (0.0023) est minime,
+  et le d' aurait désigné LBP : le choix dépend du critère, fixé à l'avance. Toutes les séparations
+  sont mesurées sur une échelle de score compressée près de 1 (descripteurs positifs).
+  ArcFace/FaceNet (ONNX) **non retenus** : les modèles préentraînés courants (insightface...) ont
+  des licences non commerciales, aucune somme de contrôle ne peut être vérifiée ici, et les données
+  de démonstration sont des textures. Mesuré sur le jeu synthétique (essais de test, seuil
+  choisi sur la validation) : authentiques 0.9791-0.9827 (moyenne 0.9805), imposteurs 0.8927-0.9768
+  (moyenne 0.9527), marge 0.0023, FAR 0, FRR 0 ; marge faible, cinq décimales de seuil utiles.
+  Deux images de bruit blanc de graines différentes ne se distinguent pas (même statistique de
+  texture).
+- Détection de visage (R-057, **opt-in**) : variable `FACE_DETECTION` = `off` (défaut) ou
+  `required`. `required` utilise la cascade Haar `haarcascade_frontalface_default` fournie dans
+  la roue `opencv-python-headless` (Apache-2.0, aucun téléchargement, version exacte épinglée
+  dans `requirements.txt`) : 0 visage -> `FACE_NOT_DETECTED`, 2 visages ou plus ->
+  `MULTIPLE_FACES` (422), exactement 1 -> recadrage avec marge de 25 %, mise de niveau des yeux
+  si la cascade `haarcascade_eye` en trouve exactement deux (un par moitié du visage, inclinaison
+  <= 30 degrés), sinon recadrage seul, puis 128 × 128 et normalisation. **Désactivée par défaut
+  parce que les données de démonstration et d'évaluation sont des textures synthétiques : un vrai
+  détecteur n'y trouve aucun visage** (40 textures sur 40 refusées en mode `required`), donc
+  l'évaluation ne peut pas exercer la détection. La valeur est lisible dans
+  `GET /admin/status` (`features.FACE_DETECTION`). Fiabilité de Haar mesurée sur les images
+  publiques de scikit-image 0.26 : 1 visage trouvé sur `astronaut` (recadrage de ce visage en
+  double : 2 visages), 0 visage sur 15 des 17 images sans visage, mais 1 faux positif sur `moon`
+  et 3 sur `coins` ; sensible à la pose (visage incliné de -20 degrés non détecté, +20 détecté : asymétrique), pas de contrôle
+  de vivacité.
 - Empreinte **démo** (`fingerprint-gabor-v1`) : normalisation en niveaux de
   gris, filtre médian 3 × 3, amélioration des crêtes par banc de Gabor orienté
   par le champ d'orientation, puis 256 blocs de 8 × 8 avec quatre descripteurs
@@ -55,8 +96,8 @@ Une version incompatible ou un vecteur malformé est rejeté.
   disparaît avec un bruit additionnel très fort (sigma 80).
 - Scores cosinus ramenés dans [0, 1] ; `final = w × face + (1-w) × fingerprint`.
   `w=0.5` choisi parmi 0.1..0.9 sur la validation synthétique.
-- Décision : `face ≥ 0.7879` **et** `fingerprint ≥ 0.9072` **et**
-  `final ≥ 0.8284`. Ces **seuils démo** viennent d'un jeu synthétique ;
+- Décision : `face ≥ 0.9781` **et** `fingerprint ≥ 0.9072` **et**
+  `final ≥ 0.9378`. Ces **seuils démo** viennent d'un jeu synthétique ;
   ils ne prouvent aucun niveau de sûreté sur des personnes.
 
 ## Évaluation reproductible

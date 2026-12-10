@@ -97,7 +97,8 @@ if ! "$PYTHON" -W ignore::UserWarning -c "
 import sys
 from biometrics.evaluation.experiments import generate_capture as g
 d=sys.argv[1]
-for name,ident,cap in (('a_enr',101,1000),('a_ver',101,1001),('b_enr',102,1000),('bad',155,1)):
+# Graines = essais de l'evaluation (voir deploy/make-demo-fixtures.py) : A = indice 20 (capture 0 puis 1), B = indice 21, bad = indice 39 capture 1.
+for name,ident,cap in (('a_enr',120,1200),('a_ver',120,1201),('b_enr',121,1210),('bad',139,1391)):
     for mod,short in (('face','face'),('fingerprint','fp')):
         open(f'{d}/{name}_{short}.png','wb').write(g(ident,cap,mod))
 " "$IMG"; then echo "generation des captures impossible (PYTHON=$PYTHON doit importer biometrics)" >&2; exit 2; fi

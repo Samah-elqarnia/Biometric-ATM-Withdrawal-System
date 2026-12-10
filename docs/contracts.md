@@ -35,7 +35,7 @@ Tous les scores sont normalisés dans `[0, 1]` :
 ## Décision
 
 Une vérification est acceptée uniquement si (seuils *démo* actuels
-`Tv=0.7879`, `Te=0.9072`, `Tf=0.8284`, `w=0.5`) :
+`Tv=0.9781`, `Te=0.9072`, `Tf=0.9378`, `w=0.5`) :
 
 ```text
 face_score >= Tv
@@ -45,7 +45,8 @@ final_score >= Tf
 
 ## Erreurs normalisées
 
-- `FACE_NOT_DETECTED`
+- `FACE_NOT_DETECTED` (aucun visage ; seulement avec `FACE_DETECTION=required`)
+- `MULTIPLE_FACES` (deux visages ou plus ; seulement avec `FACE_DETECTION=required`)
 - `FINGERPRINT_UNREADABLE`
 - `LOW_IMAGE_QUALITY`
 - `INVALID_IMAGE`

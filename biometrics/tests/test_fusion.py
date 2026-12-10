@@ -20,12 +20,12 @@ def test_fusion_uses_configured_weight():
 
 def test_accepts_both_modalities_and_fusion():
     # Scores au-dessus des seuils calibrés (config.py, jeu de validation).
-    assert make_decision(0.92, 0.99, 0.955) == "accepted"
+    assert make_decision(0.98, 0.99, 0.985) == "accepted"
 
 
 def test_rejects_weak_modality_with_calibrated_defaults():
     # Une modalité faible est refusée même si la fusion semble suffisante.
-    assert make_decision(0.78, 1.0, 0.89) == "rejected"
+    assert make_decision(0.95, 1.0, 0.975) == "rejected"
 
 
 def test_rejects_weak_face_despite_good_fusion():

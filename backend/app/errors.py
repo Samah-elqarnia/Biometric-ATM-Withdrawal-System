@@ -31,6 +31,11 @@ from security.errors import SecurityConfigurationError, SecurityError
 
 logger = logging.getLogger(__name__)
 
+# Biometric capture errors (INVALID_IMAGE, LOW_IMAGE_QUALITY, FACE_NOT_DETECTED,
+# MULTIPLE_FACES, FINGERPRINT_UNREADABLE...) are raised as 422 with an already built
+# {"code", "message"} detail (biometric_service), so they pass through normalize_detail
+# unchanged and need no entry in the string table below.
+
 #: Known string messages -> stable code. Unknown messages fall back on STATUS_CODES.
 MESSAGE_CODES = {
     # Clients, enrollment, uploads

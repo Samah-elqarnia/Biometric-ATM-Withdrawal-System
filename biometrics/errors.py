@@ -14,6 +14,10 @@ class FaceNotDetectedError(BiometricError):
     code = "FACE_NOT_DETECTED"
 
 
+class MultipleFacesError(BiometricError):
+    code = "MULTIPLE_FACES"
+
+
 class FingerprintUnreadableError(BiometricError):
     code = "FINGERPRINT_UNREADABLE"
 

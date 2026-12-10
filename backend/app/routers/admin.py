@@ -9,6 +9,7 @@ from backend.app.security_boundary import Actor, require
 from biometrics.config import (
     FACE_THRESHOLD, FINGERPRINT_THRESHOLD, FUSION_THRESHOLD, FUSION_WEIGHT,
 )
+from biometrics.face.detection import face_detection_mode
 from security.authorization import Permission
 from security.config import login_max_attempts, login_window_seconds
 
@@ -21,6 +22,13 @@ def _database_status(db: Session) -> str:
         return "ok"
     except Exception:
         return "ko"
+
+
+def _face_detection() -> str:
+    try:
+        return face_detection_mode()
+    except ValueError:
+        return "invalid"
 
 
 def _count(db: Session, model) -> int:
@@ -49,7 +57,10 @@ def admin_status(
             "login_max_attempts": login_max_attempts(),
             "login_window_seconds": login_window_seconds(),
         },
-        "features": {"ENABLE_IDENTIFICATION": enable_identification()},
+        "features": {
+            "ENABLE_IDENTIFICATION": enable_identification(),
+            "FACE_DETECTION": _face_detection(),
+        },
         "database": _database_status(db),
         "counts": {
             "active_clients": _count(db, Client),
