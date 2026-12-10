@@ -18,7 +18,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CA="${CA:-$HERE/certs/ca.crt}"
 IMAGE="${IMAGE:-lot3-nginx}"
-HTTP_PORT=8081; HTTPS_PORT=8443; EHTTPS=9443; EHTTP=9080
+HTTP_PORT=8081; HTTPS_PORT=8443; MTLS_PORT=9444; EHTTPS=9443; EHTTP=9080
 BASE="https://localhost:$HTTPS_PORT"; EBASE="https://localhost:$EHTTPS"
 PYTHON="${PYTHON:-python3}"
 export PYTHONDONTWRITEBYTECODE=1
@@ -51,6 +51,9 @@ for v in STAFF_PASSWORD FACE_ENR FP_ENR FACE_VER FP_VER; do
 done
 GW="${HOST_GATEWAY:-host-gateway}"
 CERTS="$(dirname "$CA")"
+MTLS_DIR="${MTLS_DIR:-$HERE/certs-client}"
+MBASE="https://localhost:$MTLS_PORT"
+[ -r "$CERTS/client-ca.crt" ] && [ -r "$MTLS_DIR/client.crt" ] || { echo "certificats mTLS absents : lancer deploy/nginx/gen-certs.sh (ou gen-mtls-certs.sh)" >&2; exit 2; }
 
 # --------------------------------------------------------------------------- demarrage
 docker rm -f lot3-nginx lot3-echo lot3-nginx-echo lot3-nginx-host >/dev/null 2>&1
@@ -58,7 +61,7 @@ docker network rm lot3-net >/dev/null 2>&1
 docker network create lot3-net >/dev/null || exit 2
 docker run -d --name lot3-nginx --add-host "backend:$GW" --add-host "atm-signer:$GW" \
   -e PUBLIC_HTTPS_PORT=$HTTPS_PORT -v "$CERTS:/etc/nginx/certs:ro" \
-  -p $HTTP_PORT:80 -p $HTTPS_PORT:443 "$IMAGE" >/dev/null || exit 2
+  -p $HTTP_PORT:80 -p $HTTPS_PORT:443 -p $MTLS_PORT:8443 "$IMAGE" >/dev/null || exit 2
 
 cat > "$TMP/echo.js" <<'JS'
 const http = require('http'), crypto = require('crypto');
@@ -286,6 +289,44 @@ r="$(curl -s -o /dev/null -w '%{redirect_url}' -H 'Host: evil.example' "http://l
 eq "sans PUBLIC_HOST : le Host recu est reflete (comportement documente, a fixer en deploiement)" "https://evil.example:$HTTPS_PORT/agency/" "$r"
 r="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: evil.example' "http://localhost:9081/agency/?a=1")"
 eq "avec PUBLIC_HOST=example.test : Host forge ignore, Location fixe" "301 https://example.test:$HTTPS_PORT/agency/?a=1" "$r"
+
+echo "== 6d. Listener mTLS (8443 dans le conteneur, 4 routes DAB seulement)"
+# m : curl vers le listener mTLS ; code HTTP (000 si la connexion est refusee) dans $mcode, code curl dans $mrc.
+m() { mcode="$(curl -sS --cacert "$CA" --max-time 30 -D "$TMP/h" -o "$TMP/b" -w '%{http_code}' "$@" 2>"$TMP/me")"; mrc=$?; }
+CC=(--cert "$MTLS_DIR/client.crt" --key "$MTLS_DIR/client.key")
+WC=(--cert "$MTLS_DIR/wrong-client.crt" --key "$MTLS_DIR/wrong-client.key")
+CHJ=(-X POST -H 'Content-Type: application/json' -d "{\"identifier\":\"$CLIENT_ID\",\"amount\":\"10.00\"}")
+refused() {  # $1 libelle ; refus = echec curl (alerte TLS) OU 400/496 genere par nginx, jamais une reponse du signer
+  if [ "$mrc" -ne 0 ] || [ "$mcode" = 400 ] || [ "$mcode" = 496 ] || [ "$mcode" = 495 ]; then ok "$1 (curl $mrc, HTTP $mcode)"; else bad "$1 (curl $mrc, HTTP $mcode : requete acceptee)"; fi
+}
+m "${CHJ[@]}" "$MBASE/api/atm/auth/challenge"
+refused "sans certificat client : refuse"
+hasnt "  aucune reponse du signer (challenge_id absent)" "challenge_id" "$TMP/b"
+m "${WC[@]}" "${CHJ[@]}" "$MBASE/api/atm/auth/challenge"
+refused "certificat client d'une AUTRE AC : refuse"
+hasnt "  aucune reponse du signer (challenge_id absent)" "challenge_id" "$TMP/b"
+m "${CC[@]}" "${CHJ[@]}" "$MBASE/api/atm/auth/challenge"
+eq "certificat valide, POST /api/atm/auth/challenge : atteint le signer (200)" 200 "$mcode"
+has "  corps du signer (challenge_id)" "challenge_id" "$TMP/b"
+m "${CC[@]}" -X POST -H 'Content-Type: application/json' -d '{}' "$MBASE/api/atm/auth/challenge"
+if [ "$mrc" -eq 0 ] && [ "$mcode" != 400 ] && [ "$mcode" -ge 400 ] && [ "$mcode" -lt 500 ] 2>/dev/null; then ok "certificat valide, corps invalide : erreur 4xx du backend relayee (HTTP $mcode)"; else bad "certificat valide, corps invalide : attendu 4xx du backend non-400 nginx (HTTP $mcode)"; fi
+has "  corps JSON de l'amont (detail)" '"detail"' "$TMP/b"
+for p in /api/atm/verify /api/atm/auth/totp/verify /api/atm/withdrawals/authorize; do
+  m "${CC[@]}" -X POST -H 'Content-Type: application/json' -d '{}' "$MBASE$p"
+  if [ "$mrc" -eq 0 ] && [ "$mcode" != 404 ] && [ "$mcode" != 000 ] && [ "$mcode" != 502 ] && [ "$mcode" != 496 ]; then ok "certificat valide, POST $p : relaye vers le signer (HTTP $mcode)"; else bad "certificat valide, POST $p : non relaye (HTTP $mcode)"; fi
+done
+m "${CC[@]}" "$MBASE/api/atm/auth/challenge"
+eq "certificat valide, GET sur une route DAB : 405 (meme logique que 443)" 405 "$mcode"
+for p in /agency/ /atm/ /healthz /api/clients /api/auth/login /api/auth/challenge /api/atm/identify /api/atm/clients /api/docs /; do
+  m "${CC[@]}" "$MBASE$p"; eq "certificat valide, GET $p (hors liste blanche DAB) : 404" 404 "$mcode"
+done
+m "${CC[@]}" -X POST -d '{}' "$MBASE/api/auth/login"; eq "certificat valide, POST /api/auth/login (personnel) : 404" 404 "$mcode"
+m "${CC[@]}" "${CHJ[@]}" "$MBASE/api/atm/auth/challenge?x=1"; eq "certificat valide, query string : 400 (jamais transmise)" 400 "$mcode"
+m "${CC[@]}" --tlsv1.1 --tls-max 1.1 "$MBASE/api/atm/clients"
+if [ "$mrc" -ne 0 ]; then ok "TLS 1.1 refuse sur le listener mTLS (curl $mrc)"; else bad "TLS 1.1 accepte sur le listener mTLS"; fi
+eq "listener 443 inchange : GET /atm/ sans certificat client" 200 "$(c "$BASE/atm/")"
+r="$(docker exec lot3-nginx nginx -T 2>/dev/null | grep -cE '^\s*ssl_verify_client on;')"
+eq "ssl_verify_client on present une seule fois (443 sans mTLS)" 1 "$r"
 
 echo "== 7. Tailles"
 head -c $((23*1024*1024)) /dev/zero > "$TMP/big23"; head -c $((2*1024*1024)) /dev/zero > "$TMP/big2"; head -c $((10*1024*1024)) /dev/zero > "$TMP/big10"
