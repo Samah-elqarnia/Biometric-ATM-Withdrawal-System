@@ -429,15 +429,17 @@ renvoyer `/verify` avec le même `challenge_id` donne HTTP 409 `challenge_used_o
 
 | # | Scénario | Résultat clé | Statut |
 |---|---|---|---|
-| 1 | Connexion, client, consentement | login 200 ; 422 `consent_required` sans consentement | API vérifiée ; écrans non vérifiés |
-| 2 | Enrôlement | 201, client `active`, solde 5000.00, QR TOTP une seule fois | API vérifiée ; QR non vérifié |
-| 3 | Retrait nominal | `accepted`, 500.00, solde 4500.00 | API vérifiée ; écrans non vérifiés |
-| 4 | Retrait avec TOTP | 403 `totp_required` puis 200 ; solde 3500.00 ; plafond 409 | API vérifiée ; écrans non vérifiés |
-| 5 | Modalité incorrecte | `rejected`, `verification_id: null`, aucun score | API vérifiée ; écrans non vérifiés |
-| 6 | Échecs répétés | 3 refus, puis 429 `fallback_required`, `Retry-After: 900` | API vérifiée ; écran non vérifié |
-| 7 | Secours + superviseur | 401 sans approbation ; 200 `accepted` 300.00 ; solde 4700.00 | API vérifiée ; écrans non vérifiés |
-| 8 | Audit et intégrité | `valid: true` | API vérifiée ; écrans non vérifiés |
+| 1 | Connexion, client, consentement | login 200 ; 422 `consent_required` sans consentement | API vérifiée ; écrans : test e2e S1, S2 (`e2e/tests/parcours.spec.js`) |
+| 2 | Enrôlement | 201, client `active`, solde 5000.00, QR TOTP une seule fois | API vérifiée ; écran : test e2e S3 (fenêtre TOTP affichée une fois, absente de la fiche) |
+| 3 | Retrait nominal | `accepted`, 500.00, solde 4500.00 | API vérifiée ; écrans : test e2e S4 |
+| 4 | Retrait avec TOTP | 403 `totp_required` puis 200 ; solde 3500.00 ; plafond 409 | API vérifiée ; écrans non vérifiés (aucun test e2e) |
+| 5 | Modalité incorrecte | `rejected`, `verification_id: null`, aucun score | API vérifiée ; écran : test e2e S5a (refus sans score) |
+| 6 | Échecs répétés | 3 refus, puis 429 `fallback_required`, `Retry-After: 900` | API vérifiée ; écran : test e2e S5a (« Rendez-vous à l'agence ») |
+| 7 | Secours + superviseur | 401 sans approbation ; 200 `accepted` 300.00 ; solde 4700.00 | API vérifiée ; écrans : test e2e S5b |
+| 8 | Audit et intégrité | `valid: true` | API vérifiée ; écrans non vérifiés (aucun test e2e) |
 | 9 | Défi expiré/réutilisé | 409 `challenge_used_or_expired` | tests vérifiés (4 réussis) |
+
+Les tests e2e (Playwright, `e2e/`, 8 tests) ne sont pas lancés par la CI ; leurs 17 captures sont dans `docs/captures/`. Le dépôt ne conserve pas de journal de leur exécution : la colonne « Statut » indique seulement quel test couvre l'écran. Procédure manuelle : `tests/integration/parcours_navigateur.md` (non exécutée à la main).
 
 ## 9. Fin de la démonstration
 
