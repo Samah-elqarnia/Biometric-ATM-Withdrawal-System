@@ -154,12 +154,12 @@ Correspondance avec les fichiers demandés par la répartition du travail :
 
 | Demandé | Livré |
 |---|---|
-| `test_authentication.py` | `test_jwt.py`, `test_password_hashing.py`, `test_atm_auth.py` |
+| `test_authentication.py` | `test_jwt.py`, `test_password_hashing.py`, `test_atm_auth.py` (non renommés : trois fichiers couvrent trois sujets distincts, JWT, mots de passe et signature des DAB, et aucun ne représente à lui seul « l'authentification ») |
 | `test_encryption.py` | `test_encryption.py` |
 | `test_anti_replay.py` | `test_anti_replay.py` |
-| `test_transaction_security.py` | `test_transaction_integrity.py` |
+| `test_transaction_security.py` | `test_transaction_security.py` (renommé depuis `test_transaction_integrity.py`) |
 | `test_rbac.py` | `test_rbac.py` |
-| `test_audit.py` | `test_audit_chain.py` |
+| `test_audit.py` | `test_audit.py` (renommé depuis `test_audit_chain.py`) |
 | — | `test_totp.py`, `test_rate_limiting.py` (non demandés) |
 
 Les tests fixent eux-mêmes des clés jetables (voir `security/tests/conftest.py`) ;
