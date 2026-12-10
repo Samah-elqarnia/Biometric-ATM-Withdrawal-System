@@ -1,8 +1,8 @@
 """Single-use nonce memory.
 
 A nonce is accepted once per scope and forgotten after its TTL, so a captured
-request cannot be replayed. The store is per process: with several replicas a
-shared cache or the database must back it (see ``security/README.md``).
+request cannot be replayed. This class is the per-process default; the backend swaps in a
+database-backed store with the same interface (see ``security/README.md``).
 """
 
 from __future__ import annotations
