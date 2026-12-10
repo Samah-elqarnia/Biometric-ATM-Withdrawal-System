@@ -324,6 +324,7 @@ relancées. Le statut indique ce qui reste vrai après correction.
 - Correction proposée : masquer la CNIE côté API ou ajouter une route de détail réservée.
 - Décision : renvoyer à l'étudiant 2. Statut : ouvert.
 - Mise à jour phase 2 : laissé ouvert : contrat (schéma de réponse), décision de l'étudiant 2.
+- Mise à jour (branche exigences-completes) : **toujours ouvert, non corrigé** : `GET /clients` et `GET /clients/{id}` renvoient encore `cnie`, `phone` et `email` complets au personnel (agent et superviseur), sans masquage côté API (`ClientOut`, `backend/app/schemas/client.py:18-20`). Ce qui a changé : la suppression d'un client (`DELETE /clients/{id}`) anonymise ces champs, mais elle ne s'applique pas aux clients actifs. Mitigation prévue, non faite : masquer la CNIE côté API ou réserver les valeurs complètes à une route de détail.
 
 ### P2-002 : dates renvoyées sans fuseau horaire
 - Lot : 2a. Étudiant responsable : 2.
