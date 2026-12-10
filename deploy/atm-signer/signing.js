@@ -12,8 +12,12 @@ const TRANSACTION_FIELDS = [
   'idempotency_key', 'session_id',
 ];
 
-export function signRequest(secret, atmId, timestamp, nonce, path) {
-  const canonical = [atmId, String(timestamp), nonce, 'POST', path];
+export function bodySha256(body) {
+  return createHash('sha256').update(body).digest('hex');
+}
+
+export function signRequest(secret, atmId, timestamp, nonce, path, body) {
+  const canonical = [atmId, String(timestamp), nonce, 'POST', path, bodySha256(body)];
   if (canonical.some((part) => part.includes('\n'))) {
     throw new Error('Invalid signature field');
   }
@@ -53,7 +57,7 @@ export function newHeaders(config, path, body, now = Date.now()) {
     'X-ATM-ID': config.atmId,
     'X-ATM-Timestamp': timestamp,
     'X-ATM-Nonce': nonce,
-    'X-ATM-Signature': signRequest(config.secret, config.atmId, timestamp, nonce, path),
+    'X-ATM-Signature': signRequest(config.secret, config.atmId, timestamp, nonce, path, body),
   };
   if (path === '/withdrawals/authorize') {
     headers['X-Transaction-Signature'] = transactionSignature(

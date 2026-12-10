@@ -7,6 +7,7 @@ n'est jamais affiche. Aucune dependance hors du depot ; donnees de TEST uniqueme
 """
 import json
 import secrets
+import ssl
 import sys
 import time
 import urllib.error
@@ -36,7 +37,7 @@ nonce = spec.get("nonce") or secrets.token_hex(24)
 headers = {"Content-Type": spec.get("content_type", "application/json")}
 mode = spec.get("sig", "valid")
 if mode != "absent":
-    signature = sign_request(atm_secret, atm_id, ts, nonce, "POST", path)
+    signature = sign_request(atm_secret, atm_id, ts, nonce, "POST", path, body)
     if mode == "invalid":
         signature = ("0" if signature[0] != "0" else "1") + signature[1:]
     headers.update({
@@ -48,12 +49,15 @@ if tx:
     digest = transaction_digest(kind="withdrawal", atm_id=atm_id, **tx)
     headers["X-Transaction-Signature"] = sign_digest(atm_secret, digest)
 
+# Le backend ne sert plus que du HTTPS (TLS interne) : certificat verifie contre l'AC interne
+# (nom de service « backend »), jamais sans verification.
+context = ssl.create_default_context(cafile="/tls/ca.crt")
 results = []
 for _ in range(int(spec.get("repeat", 1))):
     request = urllib.request.Request(
-        "http://127.0.0.1:8000" + path, data=body, headers=headers, method="POST")
+        "https://backend:8000" + path, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=20) as response:
+        with urllib.request.urlopen(request, timeout=20, context=context) as response:
             results.append({"status": response.status, "body": response.read().decode()})
     except urllib.error.HTTPError as exc:
         results.append({"status": exc.code, "body": exc.read().decode()})

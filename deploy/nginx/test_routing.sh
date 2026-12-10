@@ -3,22 +3,26 @@
 #
 # Prerequis (non demarres par ce script) :
 #   - image `lot3-nginx` construite :  docker build -f deploy/nginx/Dockerfile -t lot3-nginx .
-#   - certificats : deploy/nginx/gen-certs.sh
-#   - backend FastAPI joignable depuis un conteneur sous le nom "backend" (hote :8000) et
-#     ATM signer sous "atm-signer" (hote :8080), via --add-host ...:host-gateway ; base jetable
-#     seedee (agent1) et DEMO_INITIAL_BALANCE=5000.00.
+#   - certificats : deploy/nginx/gen-certs.sh (appelle aussi deploy/gen-internal-certs.sh : TLS interne)
+#   - backend FastAPI en HTTP clair sur l'hote :8000 et ATM signer en HTTP clair sur l'hote :8080 ;
+#     base jetable seedee (agent1) et DEMO_INITIAL_BALANCE=5000.00.
+#     nginx joint ses amonts en HTTPS VERIFIE (AC interne, SAN backend / atm-signer) : le script
+#     place devant ces deux ports un relais TLS jetable (conteneur lot3-tlsfront, alias reseau
+#     "backend" et "atm-signer", certificats de deploy/internal-certs, relais TCP vers l'hote via
+#     host-gateway). nginx n'est pas modifie pour le test (aucune verification desactivee).
 # Variables obligatoires : STAFF_PASSWORD, FACE_ENR, FP_ENR, FACE_VER, FP_VER (PNG)
 # Optionnelles : BAD_FACE, BAD_FP (autre identite : essai du 429 fallback_required),
 #                HOST_GATEWAY (defaut host-gateway), KEEP=1 (ne pas supprimer les conteneurs lot3-*).
-# Le script cree et supprime UNIQUEMENT : conteneurs lot3-nginx, lot3-echo, lot3-nginx-echo, lot3-nginx-host et
-# reseau lot3-net. Ports hote : 8081 (HTTP), 8443 (HTTPS), 9080/9443 (nginx + stub d'echo), 9081 (nginx avec PUBLIC_HOST).
+#                INTERNAL_CERTS (defaut deploy/internal-certs).
+# Le script cree et supprime UNIQUEMENT : conteneurs lot3-nginx, lot3-echo, lot3-tlsfront, lot3-nginx-echo,
+# lot3-nginx-host et reseaux lot3-net et lot3-net-real. Ports hote : 8081 (HTTP), 8443 (HTTPS), 9080/9443 (nginx + stub d'echo), 9081 (nginx avec PUBLIC_HOST).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 CA="${CA:-$HERE/certs/ca.crt}"
 IMAGE="${IMAGE:-lot3-nginx}"
-HTTP_PORT=8081; HTTPS_PORT=8443; EHTTPS=9443; EHTTP=9080
+HTTP_PORT=8081; HTTPS_PORT=8443; MTLS_PORT=9444; EHTTPS=9443; EHTTP=9080
 BASE="https://localhost:$HTTPS_PORT"; EBASE="https://localhost:$EHTTPS"
 PYTHON="${PYTHON:-python3}"
 export PYTHONDONTWRITEBYTECODE=1
@@ -39,8 +43,8 @@ hcount() { grep -ci "^$1:" "$TMP/h" || true; }
 
 cleanup() {
   if [ "${KEEP:-0}" != 1 ]; then
-    docker rm -f lot3-nginx lot3-echo lot3-nginx-echo lot3-nginx-host >/dev/null 2>&1
-    docker network rm lot3-net >/dev/null 2>&1
+    docker rm -f lot3-nginx lot3-echo lot3-tlsfront lot3-nginx-echo lot3-nginx-host >/dev/null 2>&1
+    docker network rm lot3-net lot3-net-real >/dev/null 2>&1
   fi
   rm -rf "$TMP"
 }
@@ -51,17 +55,40 @@ for v in STAFF_PASSWORD FACE_ENR FP_ENR FACE_VER FP_VER; do
 done
 GW="${HOST_GATEWAY:-host-gateway}"
 CERTS="$(dirname "$CA")"
+MTLS_DIR="${MTLS_DIR:-$HERE/certs-client}"
+IC="${INTERNAL_CERTS:-$ROOT/deploy/internal-certs}"
+[ -r "$IC/ca.crt" ] && [ -r "$IC/backend/server.key" ] && [ -r "$IC/atm-signer/server.key" ] || { echo "certificats internes absents : lancer deploy/gen-internal-certs.sh" >&2; exit 2; }
+ICA=(-v "$IC/ca.crt:/etc/nginx/internal-ca.crt:ro")
+MBASE="https://localhost:$MTLS_PORT"
+[ -r "$CERTS/client-ca.crt" ] && [ -r "$MTLS_DIR/client.crt" ] || { echo "certificats mTLS absents : lancer deploy/nginx/gen-certs.sh (ou gen-mtls-certs.sh)" >&2; exit 2; }
 
 # --------------------------------------------------------------------------- demarrage
-docker rm -f lot3-nginx lot3-echo lot3-nginx-echo lot3-nginx-host >/dev/null 2>&1
-docker network rm lot3-net >/dev/null 2>&1
+docker rm -f lot3-nginx lot3-echo lot3-tlsfront lot3-nginx-echo lot3-nginx-host >/dev/null 2>&1
+docker network rm lot3-net lot3-net-real >/dev/null 2>&1
 docker network create lot3-net >/dev/null || exit 2
-docker run -d --name lot3-nginx --add-host "backend:$GW" --add-host "atm-signer:$GW" \
-  -e PUBLIC_HTTPS_PORT=$HTTPS_PORT -v "$CERTS:/etc/nginx/certs:ro" \
-  -p $HTTP_PORT:80 -p $HTTPS_PORT:443 "$IMAGE" >/dev/null || exit 2
+docker network create lot3-net-real >/dev/null || exit 2   # relais TLS + nginx vers le vrai backend (alias distincts de lot3-net : pas de DNS partage avec le stub)
+# Relais TLS vers le backend et le signer de l'hote (plain HTTP) : TLS serveur avec les certificats
+# internes de test (backend:8000 -> hote:8000, atm-signer:8080 -> hote:8080).
+cat > "$TMP/tlsfront.js" <<'JS'
+const tls = require('tls'), net = require('net'), fs = require('fs');
+for (const [name, port] of [['backend', 8000], ['atm-signer', 8080]]) {
+  tls.createServer({ cert: fs.readFileSync(`/pki/${name}/server.crt`), key: fs.readFileSync(`/pki/${name}/server.key`),
+    minVersion: 'TLSv1.2' }, (c) => {
+    const u = net.connect(port, 'hostgw');
+    c.pipe(u).pipe(c);
+    const end = () => { c.destroy(); u.destroy(); };
+    c.on('error', end); u.on('error', end); c.on('close', end); u.on('close', end);
+  }).listen(port, '0.0.0.0');
+}
+JS
+docker run -d --name lot3-tlsfront --network lot3-net-real --network-alias backend --network-alias atm-signer \
+  --add-host "hostgw:$GW" -v "$TMP/tlsfront.js:/tlsfront.js:ro" -v "$IC:/pki:ro" node:22-alpine node /tlsfront.js >/dev/null || exit 2
+docker run -d --name lot3-nginx --network lot3-net-real \
+  -e PUBLIC_HTTPS_PORT=$HTTPS_PORT -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" \
+  -p $HTTP_PORT:80 -p $HTTPS_PORT:443 -p $MTLS_PORT:8443 "$IMAGE" >/dev/null || exit 2
 
 cat > "$TMP/echo.js" <<'JS'
-const http = require('http'), crypto = require('crypto');
+const https = require('https'), crypto = require('crypto'), fs = require('fs');
 const handler = (req, res) => {
   const chunks = [];
   req.on('data', (d) => chunks.push(d));
@@ -78,15 +105,18 @@ const handler = (req, res) => {
       detail: { code: 'echo_error', message: 'echo' } }));
   });
 };
-http.createServer(handler).listen(8000, '0.0.0.0');
-http.createServer(handler).listen(8080, '0.0.0.0');
+// HTTPS avec les certificats internes de test : backend:8000 et atm-signer:8080 (SAN distincts).
+for (const [name, port] of [['backend', 8000], ['atm-signer', 8080]]) {
+  https.createServer({ cert: fs.readFileSync(`/pki/${name}/server.crt`), key: fs.readFileSync(`/pki/${name}/server.key`) },
+    handler).listen(port, '0.0.0.0');
+}
 JS
 docker run -d --name lot3-echo --network lot3-net --network-alias backend --network-alias atm-signer \
-  -v "$TMP/echo.js:/echo.js:ro" node:22-alpine node /echo.js >/dev/null || exit 2
+  -v "$TMP/echo.js:/echo.js:ro" -v "$IC:/pki:ro" node:22-alpine node /echo.js >/dev/null || exit 2
 docker run -d --name lot3-nginx-echo --network lot3-net -e PUBLIC_HTTPS_PORT=$EHTTPS \
-  -v "$CERTS:/etc/nginx/certs:ro" -p $EHTTP:80 -p $EHTTPS:443 "$IMAGE" >/dev/null || exit 2
+  -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" -p $EHTTP:80 -p $EHTTPS:443 "$IMAGE" >/dev/null || exit 2
 docker run -d --name lot3-nginx-host --network lot3-net -e PUBLIC_HTTPS_PORT=$HTTPS_PORT -e PUBLIC_HOST=example.test \
-  -v "$CERTS:/etc/nginx/certs:ro" -p 9081:80 "$IMAGE" >/dev/null || exit 2
+  -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" -p 9081:80 "$IMAGE" >/dev/null || exit 2
 for i in $(seq 1 30); do
   [ "$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "$BASE/healthz")" = 200 ] &&
   [ "$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "$EBASE/healthz")" = 200 ] && break
@@ -184,13 +214,18 @@ TOKEN2="$TOKEN"
 for spec in "POST /api/auth/logout" "GET /api/auth/me" "POST /api/auth/approval" "POST /api/enroll" "GET /api/clients" "GET /api/clients/abc" \
             "GET /api/clients/abc/transactions" "POST /api/accounts/abc/suspend" "POST /api/accounts/abc/reactivate" \
             "PUT /api/templates/abc" "DELETE /api/templates/abc" "DELETE /api/clients/abc" "POST /api/withdrawals/alternative" \
-            "GET /api/audit/events" "GET /api/audit/integrity" "GET /api/metrics"; do
+            "GET /api/audit/events" "GET /api/audit/integrity" "GET /api/metrics" "GET /api/admin/status"; do
   set -- $spec
   code="$(c -X "$1" -H 'Content-Type: application/json' -d '{}' "$BASE$2")"
   if [ "$code" = 401 ] && [ "$(jget "$TMP/b" "d['detail']['code']" 2>/dev/null)" = authentication_failed ] && grep -aqi '^www-authenticate:' "$TMP/h"; then
     ok "$spec atteint le backend (401 authentication_failed + WWW-Authenticate du backend)"
   else bad "$spec : attendu 401 authentication_failed du backend, obtenu $code $(head -c 120 "$TMP/b")"; fi
 done
+# S-039 : /api/identify est relayee au backend pour le personnel (jamais cote DAB). Le backend la
+# desactive par defaut (ENABLE_IDENTIFICATION=0 -> 404 not_found ; active -> 401 sans jeton).
+code="$(c -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/identify")"
+if [ "$code" = 404 ] || [ "$code" = 401 ]; then ok "POST /api/identify atteint le backend ($code : desactivee ou 401 sans jeton)"
+else bad "POST /api/identify : attendu 404 (desactivee) ou 401 (activee), obtenu $code"; fi
 eq "POST /api/auth/login corps vide : 422 du backend" 422 "$(c -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/auth/login")"
 c -X POST -H 'Content-Type: application/json' -d "{\"username\":\"agent1\",\"password\":\"$STAFF_PASSWORD\"}" "$BASE/api/auth/login" >/dev/null
 TOKEN2="$(jget "$TMP/b" "d['access_token']")"
@@ -237,6 +272,8 @@ eq "GET /api/atm/auth/challenge : 405" 405 "$(c "$BASE/api/atm/auth/challenge")"
 has "  Allow: POST" "^allow: POST" "$TMP/h"
 eq "  code JSON" method_not_allowed "$(jget "$TMP/b" "d['detail']['code']")"
 eq "GET /api/atm/clients : 404" 404 "$(c "$BASE/api/atm/clients")"
+eq "GET /api/atm/admin/status : 404 (jamais relaye cote DAB)" 404 "$(c "$BASE/api/atm/admin/status")"
+eq "POST /api/atm/identify : 404 (identification 1:N jamais relayee cote DAB)" 404 "$(c -X POST "$BASE/api/atm/identify")"
 eq "POST /api/atm/clients : 404" 404 "$(c -X POST "$BASE/api/atm/clients")"
 eq "POST /api/atm/auth/challenge/ (barre finale) : 404" 404 "$(c -X POST "$BASE/api/atm/auth/challenge/")"
 eq "POST /api/atm/auth/login (route personnel) : 404" 404 "$(c -X POST -d '{}' "$BASE/api/atm/auth/login")"
@@ -279,6 +316,44 @@ r="$(curl -s -o /dev/null -w '%{redirect_url}' -H 'Host: evil.example' "http://l
 eq "sans PUBLIC_HOST : le Host recu est reflete (comportement documente, a fixer en deploiement)" "https://evil.example:$HTTPS_PORT/agency/" "$r"
 r="$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: evil.example' "http://localhost:9081/agency/?a=1")"
 eq "avec PUBLIC_HOST=example.test : Host forge ignore, Location fixe" "301 https://example.test:$HTTPS_PORT/agency/?a=1" "$r"
+
+echo "== 6d. Listener mTLS (8443 dans le conteneur, 4 routes DAB seulement)"
+# m : curl vers le listener mTLS ; code HTTP (000 si la connexion est refusee) dans $mcode, code curl dans $mrc.
+m() { mcode="$(curl -sS --cacert "$CA" --max-time 30 -D "$TMP/h" -o "$TMP/b" -w '%{http_code}' "$@" 2>"$TMP/me")"; mrc=$?; }
+CC=(--cert "$MTLS_DIR/client.crt" --key "$MTLS_DIR/client.key")
+WC=(--cert "$MTLS_DIR/wrong-client.crt" --key "$MTLS_DIR/wrong-client.key")
+CHJ=(-X POST -H 'Content-Type: application/json' -d "{\"identifier\":\"$CLIENT_ID\",\"amount\":\"10.00\"}")
+refused() {  # $1 libelle ; refus = echec curl (alerte TLS) OU 400/496 genere par nginx, jamais une reponse du signer
+  if [ "$mrc" -ne 0 ] || [ "$mcode" = 400 ] || [ "$mcode" = 496 ] || [ "$mcode" = 495 ]; then ok "$1 (curl $mrc, HTTP $mcode)"; else bad "$1 (curl $mrc, HTTP $mcode : requete acceptee)"; fi
+}
+m "${CHJ[@]}" "$MBASE/api/atm/auth/challenge"
+refused "sans certificat client : refuse"
+hasnt "  aucune reponse du signer (challenge_id absent)" "challenge_id" "$TMP/b"
+m "${WC[@]}" "${CHJ[@]}" "$MBASE/api/atm/auth/challenge"
+refused "certificat client d'une AUTRE AC : refuse"
+hasnt "  aucune reponse du signer (challenge_id absent)" "challenge_id" "$TMP/b"
+m "${CC[@]}" "${CHJ[@]}" "$MBASE/api/atm/auth/challenge"
+eq "certificat valide, POST /api/atm/auth/challenge : atteint le signer (200)" 200 "$mcode"
+has "  corps du signer (challenge_id)" "challenge_id" "$TMP/b"
+m "${CC[@]}" -X POST -H 'Content-Type: application/json' -d '{}' "$MBASE/api/atm/auth/challenge"
+if [ "$mrc" -eq 0 ] && [ "$mcode" != 400 ] && [ "$mcode" -ge 400 ] && [ "$mcode" -lt 500 ] 2>/dev/null; then ok "certificat valide, corps invalide : erreur 4xx du backend relayee (HTTP $mcode)"; else bad "certificat valide, corps invalide : attendu 4xx du backend non-400 nginx (HTTP $mcode)"; fi
+has "  corps JSON de l'amont (detail)" '"detail"' "$TMP/b"
+for p in /api/atm/verify /api/atm/auth/totp/verify /api/atm/withdrawals/authorize; do
+  m "${CC[@]}" -X POST -H 'Content-Type: application/json' -d '{}' "$MBASE$p"
+  if [ "$mrc" -eq 0 ] && [ "$mcode" != 404 ] && [ "$mcode" != 000 ] && [ "$mcode" != 502 ] && [ "$mcode" != 496 ]; then ok "certificat valide, POST $p : relaye vers le signer (HTTP $mcode)"; else bad "certificat valide, POST $p : non relaye (HTTP $mcode)"; fi
+done
+m "${CC[@]}" "$MBASE/api/atm/auth/challenge"
+eq "certificat valide, GET sur une route DAB : 405 (meme logique que 443)" 405 "$mcode"
+for p in /agency/ /atm/ /healthz /api/clients /api/auth/login /api/auth/challenge /api/atm/identify /api/atm/clients /api/docs /; do
+  m "${CC[@]}" "$MBASE$p"; eq "certificat valide, GET $p (hors liste blanche DAB) : 404" 404 "$mcode"
+done
+m "${CC[@]}" -X POST -d '{}' "$MBASE/api/auth/login"; eq "certificat valide, POST /api/auth/login (personnel) : 404" 404 "$mcode"
+m "${CC[@]}" "${CHJ[@]}" "$MBASE/api/atm/auth/challenge?x=1"; eq "certificat valide, query string : 400 (jamais transmise)" 400 "$mcode"
+m "${CC[@]}" --tlsv1.1 --tls-max 1.1 "$MBASE/api/atm/clients"
+if [ "$mrc" -ne 0 ]; then ok "TLS 1.1 refuse sur le listener mTLS (curl $mrc)"; else bad "TLS 1.1 accepte sur le listener mTLS"; fi
+eq "listener 443 inchange : GET /atm/ sans certificat client" 200 "$(c "$BASE/atm/")"
+r="$(docker exec lot3-nginx nginx -T 2>/dev/null | grep -cE '^\s*ssl_verify_client on;')"
+eq "ssl_verify_client on present une seule fois (443 sans mTLS)" 1 "$r"
 
 echo "== 7. Tailles"
 head -c $((23*1024*1024)) /dev/zero > "$TMP/big23"; head -c $((2*1024*1024)) /dev/zero > "$TMP/big2"; head -c $((10*1024*1024)) /dev/zero > "$TMP/big10"

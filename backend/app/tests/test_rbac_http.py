@@ -27,6 +27,9 @@ STAFF_ROUTES = [
     # Allowed agent still needs the supervisor's approval token: 401 from that guard.
     ("POST", "/withdrawals/alternative", Permission.EXECUTE_ALTERNATIVE, 401),
     ("GET", "/metrics", Permission.VIEW_METRICS, 200),
+    ("GET", "/admin/status", Permission.VIEW_CONFIG, 200),
+    # Feature flag on (see the tests): an authorised caller with no body gets 422.
+    ("POST", "/identify", Permission.IDENTIFY_SUBJECT, 422),
     ("GET", "/audit/events", Permission.VIEW_AUDIT, 200),
     ("GET", "/audit/integrity", Permission.VIEW_AUDIT, 200),
 ]
@@ -90,6 +93,8 @@ EXPECTED_PATHS = {
         ("POST", "/auth/approval"): Permission.ISSUE_APPROVAL,
         ("POST", "/withdrawals/alternative"): Permission.EXECUTE_ALTERNATIVE,
         ("GET", "/metrics"): Permission.VIEW_METRICS,
+        ("GET", "/admin/status"): Permission.VIEW_CONFIG,
+        ("POST", "/identify"): Permission.IDENTIFY_SUBJECT,
         ("GET", "/audit/events"): Permission.VIEW_AUDIT,
         ("GET", "/audit/integrity"): Permission.VIEW_AUDIT,
 }
@@ -142,7 +147,8 @@ def _all_staff_routes():
     yield from sorted(AUTHENTICATED_ONLY_ROUTES)
 
 
-def test_without_token_every_staff_route_is_401(secure):
+def test_without_token_every_staff_route_is_401(secure, monkeypatch):
+    monkeypatch.setenv("ENABLE_IDENTIFICATION", "1")
     http = secure["http"]
     for method, path in _all_staff_routes():
         response = _call(http, method, path)
@@ -150,7 +156,8 @@ def test_without_token_every_staff_route_is_401(secure):
         assert response.json()["detail"]["code"] == "authentication_failed"
 
 
-def test_a_signed_atm_identity_has_no_staff_access(secure):
+def test_a_signed_atm_identity_has_no_staff_access(secure, monkeypatch):
+    monkeypatch.setenv("ENABLE_IDENTIFICATION", "1")
     http, atm = secure["http"], secure["atm"]
     for method, path in _all_staff_routes():
         response = _call(http, method, path, _atm_headers(atm.id, method, path))
@@ -160,6 +167,7 @@ def test_a_signed_atm_identity_has_no_staff_access(secure):
 @pytest.mark.parametrize("role", list(USERS))
 def test_role_by_route_matrix(secure, monkeypatch, role):
     monkeypatch.setenv("ENABLE_EVALUATION_METRICS", "1")
+    monkeypatch.setenv("ENABLE_IDENTIFICATION", "1")
     http = secure["http"]
     headers = _login(http, USERS[role])
     for method, path, permission, allowed_status in STAFF_ROUTES:

@@ -12,6 +12,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Détection de visage opt-in (FACE_DETECTION=required), importée paresseusement.
+face-detection = [
+    "opencv-python-headless==4.14.0.94",
+]
 # Importés uniquement par biometrics/evaluation/roc_curve.py (matplotlib) et
 # par scripts/ et biometrics/examples/real_dataset_demo.py (scipy).
 evaluation = [

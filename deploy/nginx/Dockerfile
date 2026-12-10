@@ -29,4 +29,4 @@ COPY --from=build-agency /build/dist /usr/share/nginx/html/agency
 COPY --from=build-atm /build/dist /usr/share/nginx/html/atm
 # Les certificats ne sont JAMAIS copies dans l'image : montes en lecture seule dans
 # /etc/nginx/certs (server.crt, server.key), voir gen-certs.sh.
-EXPOSE 80 443
+EXPOSE 80 443 8443

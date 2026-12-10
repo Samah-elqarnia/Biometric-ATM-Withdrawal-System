@@ -1,8 +1,8 @@
 """Fixed-window rate limiting.
 
 Used for staff logins (per username and per client IP) and to slow repeated
-challenge requests. State is per process; a multi-replica deployment must move
-the counters to a shared store, as documented in ``security/README.md``.
+challenge requests. This class is the per-process default; the backend swaps in a
+database-backed limiter with the same interface (see ``security/README.md``).
 """
 
 from __future__ import annotations

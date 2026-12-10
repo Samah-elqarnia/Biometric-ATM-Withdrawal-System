@@ -2,7 +2,8 @@
 # paquets racine `biometrics` et `security`. Filtre du contexte : Dockerfile.dockerignore.
 #   docker build -f deploy/backend/Dockerfile -t atmdemo-backend .
 # Aucun secret, aucun jeu de donnees, aucun modele, aucun certificat dans l'image : la biometrie
-# fonctionne avec les descripteurs de pixels du depot (aucun telechargement).
+# fonctionne avec un descripteur LBP+HOG du depot (aucun telechargement). La cascade Haar de la
+# detection de visage (FACE_DETECTION=required, desactivee par defaut) vient de la roue OpenCV.
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

@@ -6,6 +6,7 @@ import { errorText, isAccessDenied, validationFields } from '../src/utils/errors
 describe('textes d\'erreur par code', () => {
   it.each([
     ['FACE_NOT_DETECTED', /Aucun visage détecté/],
+    ['MULTIPLE_FACES', /Plusieurs visages/],
     ['replay_detected', /rejouée/],
     ['INVALID_IMAGE', /Image invalide/],
     ['LOW_IMAGE_QUALITY', /Qualité/],

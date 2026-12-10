@@ -64,9 +64,9 @@ const METRICS = {
   status: 'synthetic_demonstration', model_version: 'demo-v1', executed_at: '2026-12-07T15:19:00+00:00',
   dataset: { type: 'synthetic-demo', origin: 'generated textures', test_trials: { genuine: 40, impostor: 300 } },
   test_results: {
-    face: { far: 0.0, frr: 0.0, eer: 0.0, threshold: 0.7879 },
-    fingerprint: { far: 0.0, frr: 0.0, eer: 0.0, threshold: 0.9784 },
-    fusion: { far: 0.0, frr: 0.0, eer: 0.0, threshold: 0.8657 },
+    face: { far: 0.0, frr: 0.0, eer: 0.0, threshold: 0.9781 },
+    fingerprint: { far: 0.0133, frr: 0.0, eer: 0.0067, threshold: 0.9072 },
+    fusion: { far: 0.0, frr: 0.0, eer: 0.0, threshold: 0.9378 },
   },
   limitations: ['Synthetic textures cannot establish accuracy on real people'],
   face: { far: 0.36 },
@@ -81,8 +81,9 @@ describe('Metrics', () => {
     expect(screen.getByRole('note')).toHaveTextContent('Évaluation synthétique ; démonstrateur');
     expect(screen.getByText(/n'est pas une preuve de performance/)).toBeInTheDocument();
     expect(screen.getByRole('row', { name: /Visage 0 0 0/ })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Fusion \(visage \+ empreinte\) 0 0 0/ })).toBeInTheDocument();
     const text = document.body.textContent;
-    expect(text).not.toMatch(/0\.7879|0\.9784|0\.8657|0\.36/);
+    expect(text).not.toMatch(/0\.9781|0\.9378|0\.9628|0\.9319|0\.7879|0\.9784|0\.8657|0\.36/);
     expect(text).toContain('Synthetic textures cannot establish');
   });
 

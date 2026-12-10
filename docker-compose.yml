@@ -2,13 +2,22 @@
 # de TEST). Voir README.md, section « Demarrage avec Docker Compose ».
 #
 #   deploy/gen-env.sh                # secrets de test -> .env (ignore par git, mode 600)
-#   deploy/nginx/gen-certs.sh        # certificats de test -> deploy/nginx/certs/
+#   deploy/nginx/gen-certs.sh        # certificats de test -> deploy/nginx/certs/ (appelle aussi
+#                                    # deploy/gen-internal-certs.sh)
+#   deploy/gen-internal-certs.sh     # TLS interne de test -> deploy/internal-certs/ (idempotent) ;
+#                                    # requis : tls-init et nginx montent ce repertoire
 #   docker compose up -d --build
 #
 # Reseaux :
 #   edge      : seul reseau publie ; nginx uniquement (ports lies a BIND_ADDR, 127.0.0.1 par defaut).
 #   internal  : internal: true ; nginx, backend, atm-signer ; aucun acces Internet, aucune publication.
 #   db-net    : internal: true ; db, migrate, backend. nginx et le signer n'atteignent pas PostgreSQL.
+# TLS interne (R-101) : nginx -> signer, nginx -> backend, signer -> backend, backend/migrate -> db
+# sont chiffres et VERIFIES (AC interne de test, SAN = nom de service). Cles privees : le service
+# tls-init (one-shot, sans reseau) les copie du repertoire hote vers des volumes nommes avec le
+# bon proprietaire (postgres 999, backend 10001, signer 1000), mode 600 ; chaque service ne monte
+# que SA cle, en lecture seule. Reste en HTTP clair : le port 80 de nginx (redirection vers HTTPS),
+# rien d'autre.
 # Les secrets ne sont donnes qu'aux services qui en ont besoin (pas de env_file) :
 #   db : POSTGRES_PASSWORD | migrate : DATABASE_URL, SEED_* | backend : cles applicatives,
 #   ATM_KEYS (secret du DAB cote serveur), DATABASE_URL | atm-signer : ATM_ID, ATM_SECRET | nginx : aucun.
@@ -21,6 +30,40 @@ x-hardening: &hardening
     - ALL
 
 services:
+  tls-init:
+    # Copie les cles privees internes (600 sur l'hote, proprietaire hote) vers des volumes dedies,
+    # proprietaire = utilisateur du service consommateur. Execute une fois, puis s'arrete.
+    image: postgres:16@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54
+    user: root
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add: [CHOWN, DAC_READ_SEARCH, FOWNER]   # CHOWN : install -o ; DAC_READ_SEARCH : lire les cles 600 de l'hote
+    restart: "no"
+    read_only: true
+    network_mode: none
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        for spec in db:999 backend:10001 atm-signer:1000; do
+          svc="$${spec%%:*}"; uid="$${spec##*:}"
+          install -o "$$uid" -g "$$uid" -m 644 /in/ca.crt "/out/$$svc/ca.crt"
+          install -o "$$uid" -g "$$uid" -m 644 "/in/$$svc/server.crt" "/out/$$svc/server.crt"
+          install -o "$$uid" -g "$$uid" -m 600 "/in/$$svc/server.key" "/out/$$svc/server.key"
+        done
+    volumes:
+      - type: bind
+        source: ./deploy/internal-certs
+        target: /in
+        read_only: true
+        bind:
+          create_host_path: false   # absent : Compose echoue (lancer deploy/gen-internal-certs.sh)
+      - tls-db:/out/db
+      - tls-backend:/out/backend
+      - tls-signer:/out/atm-signer
+
   db:
     # PostgreSQL 16.15, epingle par digest (image locale postgres:16 au moment de l'ecriture).
     image: postgres:16@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54
@@ -31,8 +74,27 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-atm}
       POSTGRES_DB: ${POSTGRES_DB:-atm}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant, lancer deploy/gen-env.sh}
+    # TLS obligatoire pour tout acces reseau (R-101) : ssl=on, TLS >= 1.2, pg_hba.conf sans regle
+    # `host` (hostssl seulement). Cle/certificat : volume tls-db (proprietaire postgres, mode 600).
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/tls/server.crt
+      - -c
+      - ssl_key_file=/tls/server.key
+      - -c
+      - ssl_min_protocol_version=TLSv1.2
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - tls-db:/tls:ro
+      - ./deploy/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    depends_on:
+      tls-init:
+        condition: service_completed_successfully
     networks: [db-net]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -51,14 +113,18 @@ services:
     command: ["/usr/local/bin/migrate-and-seed.sh"]
     read_only: true
     tmpfs: [/tmp]
+    volumes:
+      - tls-backend:/tls:ro
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atm}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-atm}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atm}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-atm}?sslmode=verify-full&sslrootcert=/tls/ca.crt
       SEED_MODE: ${SEED_MODE:-first}
       SEED_STAFF_PASSWORD: ${SEED_STAFF_PASSWORD:?SEED_STAFF_PASSWORD manquant, lancer deploy/gen-env.sh}
       SEED_ATM_ID: ${ATM_ID:?ATM_ID manquant, lancer deploy/gen-env.sh}
     depends_on:
       db:
         condition: service_healthy
+      tls-init:
+        condition: service_completed_successfully
     networks: [db-net]
 
   backend:
@@ -85,8 +151,15 @@ services:
       - --proxy-headers
       - --forwarded-allow-ips
       - ${NGINX_IP:-172.28.10.10}
+      # TLS cote serveur (R-101) : nginx et le signer verifient ce certificat (SAN backend).
+      - --ssl-keyfile
+      - /tls/server.key
+      - --ssl-certfile
+      - /tls/server.crt
+    volumes:
+      - tls-backend:/tls:ro
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atm}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-atm}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-atm}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-atm}?sslmode=verify-full&sslrootcert=/tls/ca.crt
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET manquant, lancer deploy/gen-env.sh}
       AUDIT_HMAC_KEY: ${AUDIT_HMAC_KEY:?AUDIT_HMAC_KEY manquant, lancer deploy/gen-env.sh}
       TEMPLATE_ENCRYPTION_KEYS: ${TEMPLATE_ENCRYPTION_KEYS:?TEMPLATE_ENCRYPTION_KEYS manquant, lancer deploy/gen-env.sh}
@@ -95,16 +168,21 @@ services:
       TOTP_THRESHOLD_DH: ${TOTP_THRESHOLD_DH:-1000}
       DEMO_INITIAL_BALANCE: ${DEMO_INITIAL_BALANCE:-5000.00}
       ENABLE_EVALUATION_METRICS: ${ENABLE_EVALUATION_METRICS:-0}
+      # off (defaut) : captures synthetiques acceptees ; required : un seul vrai visage exige (R-057).
+      FACE_DETECTION: ${FACE_DETECTION:-off}
       # Pas de CORS_ORIGINS : un seul origine HTTPS (nginx). Pas de ATM_SECRET : le backend lit ATM_KEYS.
     depends_on:
       db:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      tls-init:
+        condition: service_completed_successfully
     networks: [internal, db-net]
     healthcheck:
       # /openapi.json est servi par le backend (masque par nginx) ; aucune route ajoutee.
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json', timeout=3).read()"]
+      # HTTPS, certificat verifie contre l'AC interne (nom de service backend, jamais d'option « sans verification »).
+      test: ["CMD", "python", "-c", "import ssl,urllib.request; urllib.request.urlopen('https://backend:8000/openapi.json', timeout=3, context=ssl.create_default_context(cafile='/tls/ca.crt')).read()"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -121,14 +199,22 @@ services:
     environment:
       ATM_ID: ${ATM_ID:?ATM_ID manquant, lancer deploy/gen-env.sh}
       ATM_SECRET: ${ATM_SECRET:?ATM_SECRET manquant, lancer deploy/gen-env.sh}
-      ATM_BACKEND_ORIGIN: http://backend:8000
+      ATM_BACKEND_ORIGIN: https://backend:8000
+      ATM_BACKEND_CA_FILE: /tls/ca.crt            # verification du certificat du backend (SAN backend)
+      ATM_SIGNER_TLS_CERT: /tls/server.crt        # cote nginx : serveur HTTPS (SAN atm-signer)
+      ATM_SIGNER_TLS_KEY: /tls/server.key
+    volumes:
+      - tls-signer:/tls:ro
     depends_on:
       backend:
         condition: service_healthy
+      tls-init:
+        condition: service_completed_successfully
     networks: [internal]
     healthcheck:
-      # Le signer n'a que quatre routes POST : sonde TCP, sans route dediee.
-      test: ["CMD", "node", "-e", "const s=require('net').connect(8080,'127.0.0.1');s.on('connect',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000)"]
+      # Le signer n'a que quatre routes POST : sonde TLS (poignee de main), certificat verifie
+      # contre l'AC interne pour le nom atm-signer, sans route dediee.
+      test: ["CMD", "node", "-e", "const fs=require('fs');const s=require('tls').connect({host:'127.0.0.1',port:8080,servername:'atm-signer',ca:fs.readFileSync('/tls/ca.crt')},()=>process.exit(s.authorized?0:1));s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),3000)"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -158,12 +244,22 @@ services:
     ports:
       - "${BIND_ADDR:-127.0.0.1}:${PUBLIC_HTTPS_PORT:-8443}:443"
       - "${BIND_ADDR:-127.0.0.1}:${PUBLIC_HTTP_PORT:-8081}:80"
+      # Listener mTLS des DAB (R-023/R-134) : port 8443 DANS le conteneur, toujours lie a 127.0.0.1
+      # (jamais BIND_ADDR). Port hote 8444 par defaut (MTLS_PORT) car 8443 est deja le port public HTTPS.
+      - "127.0.0.1:${MTLS_PORT:-8444}:8443"
     volumes:
-      # Certificats de TEST (deploy/nginx/gen-certs.sh), jamais copies dans l'image. Si le repertoire
+      # Certificats de TEST (deploy/nginx/gen-certs.sh, y compris client-ca.crt du listener mTLS), jamais copies dans l'image. Si le repertoire
       # est absent, Compose echoue (create_host_path: false) au lieu de creer un repertoire vide.
       - type: bind
         source: ./deploy/nginx/certs
         target: /etc/nginx/certs
+        read_only: true
+        bind:
+          create_host_path: false
+      # AC interne (publique) : verification des certificats du backend et du signer (proxy_ssl_verify on).
+      - type: bind
+        source: ./deploy/internal-certs/ca.crt
+        target: /etc/nginx/internal-ca.crt
         read_only: true
         bind:
           create_host_path: false
@@ -204,3 +300,6 @@ networks:
 
 volumes:
   pgdata:
+  tls-db:        # cles internes copiees par tls-init, une par service consommateur
+  tls-backend:
+  tls-signer:

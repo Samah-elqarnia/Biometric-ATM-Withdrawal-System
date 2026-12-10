@@ -29,6 +29,7 @@ const MESSAGES = {
   invalid_image: "Image invalide : utilisez un JPEG, PNG ou BMP lisible.",
   low_image_quality: "Qualité d'image insuffisante : reprenez une capture plus nette.",
   face_not_detected: "Aucun visage détecté dans l'image.",
+  multiple_faces: 'Plusieurs visages détectés : une seule personne doit apparaître sur la photo.',
   fingerprint_unreadable: "Empreinte illisible : reprenez une capture.",
   template_integrity: "Le gabarit enregistré a échoué son contrôle d'intégrité.",
   secret_integrity: "Un secret protégé est illisible (erreur de service).",

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Service d'initialisation (docker-compose : `migrate`). Un seul passage, puis le conteneur s'arrete.
-#   1. alembic upgrade head (migrations 0001 a 0004 ; jamais create_all) : idempotent.
+#   1. alembic upgrade head (migrations 0001 a 0005 ; jamais create_all) : idempotent.
 #   2. seed backend/seed.py selon SEED_MODE :
 #        first  (defaut) : seulement si le DAB fictif DEMO-ATM n'existe pas encore (premier demarrage) ;
 #        always          : toujours (ATTENTION : le seed remet TOUS les comptes DEMO-* a 5000.00 DH

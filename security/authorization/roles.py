@@ -39,6 +39,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
         Permission.MANAGE_TEMPLATES,
         Permission.SUSPEND_ACCOUNT,
         Permission.ISSUE_APPROVAL,
+        # 1:N identification (S-039): supervisor only, and only when ENABLE_IDENTIFICATION is on.
+        Permission.IDENTIFY_SUBJECT,
     }),
     # Auditor / DPO: reads the audit trail and its integrity, nothing else.
     Role.AUDITOR: frozenset({
@@ -48,6 +50,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     # no templates, no raw audit events.
     Role.ADMIN: frozenset({
         Permission.VIEW_METRICS,
+        Permission.VIEW_CONFIG,
     }),
 }
 
