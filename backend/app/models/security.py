@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import uuid4
 
-from sqlalchemy import DateTime, ForeignKey, Integer, LargeBinary, Numeric, String
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, LargeBinary, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.database.base import Base
@@ -97,3 +97,29 @@ class RevokedToken(Base):
     revoked_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
+
+
+class UsedNonce(Base):
+    """ATM request nonces already consumed (anti-replay), kept until they expire.
+
+    Only a keyed hash of the nonce is stored. ``expires_at`` is a Unix timestamp.
+    """
+
+    __tablename__ = "used_nonces"
+    scope: Mapped[str] = mapped_column(String(128), primary_key=True)
+    nonce_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[float] = mapped_column(Float(53), index=True)
+
+
+class RateLimitCounter(Base):
+    """Fixed-window counters of the rate limiters (login, TOTP), keyed by hash.
+
+    ``key_hash`` hides usernames and IPs; ``window_start`` and ``expires_at``
+    (= the moment the key is unblocked) are Unix timestamps.
+    """
+
+    __tablename__ = "rate_limit_counters"
+    key_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, default=0)
+    window_start: Mapped[float] = mapped_column(Float(53))
+    expires_at: Mapped[float] = mapped_column(Float(53), index=True)

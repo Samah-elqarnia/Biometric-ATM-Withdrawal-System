@@ -518,7 +518,7 @@ fictifs). Recadrer ou flouter l'identifiant interne des clients.
 - Aucune étape d'interface web n'a été exécutée dans un navigateur pour ce document : voir les
   mentions « Non vérifié (navigateur) ». Les procédures manuelles du lot de tests sont dans
   `tests/integration/parcours_navigateur.md`.
-- Compteurs et nonces conservés en mémoire (un seul worker) : un redémarrage du backend les perd.
+- Compteurs et nonces conservés en base (migration `0005`) : ils survivent à un redémarrage ; `STATE_STORE=memory` les remet en mémoire.
 - Certificats de test, liaisons internes (nginx, signer, backend) en HTTP clair sur réseaux Docker
   internes, pas de mTLS.
 - Clients, comptes et transactions fictifs. Ce document ne constitue ni une attestation de

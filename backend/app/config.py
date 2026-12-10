@@ -96,3 +96,12 @@ def demo_initial_balance() -> Decimal:
 def enable_identification() -> bool:
     """Feature flag (read-only here): 1:N identification; off unless explicitly enabled."""
     return os.getenv("ENABLE_IDENTIFICATION", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def persistent_state_enabled() -> bool:
+    """True (default) when ATM nonces and rate-limit counters live in the database.
+
+    ``STATE_STORE=memory`` keeps them in process memory (unit tests, single
+    throwaway process): they are then lost on restart.
+    """
+    return os.getenv("STATE_STORE", "database").strip().lower() != "memory"

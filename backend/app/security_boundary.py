@@ -51,6 +51,10 @@ TRANSACTION_SIGNATURE_HEADER = "X-Transaction-Signature"
 
 _bearer = HTTPBearer(auto_error=False)
 
+#: Nonce store used by get_atm; the in-memory default is replaced by a database-backed
+#: one at startup (see backend/app/services/persistent_state.py).
+NONCES = ATM_NONCES
+
 
 @dataclass(frozen=True)
 class Actor:
@@ -141,7 +145,7 @@ async def get_atm(
             path=request.url.path,
             body=body,
             secret=secrets.get(atm_id or ""),
-            nonces=ATM_NONCES,
+            nonces=NONCES,
         )
     except SecurityError as exc:
         raise http_error(exc, authenticate=True) from exc

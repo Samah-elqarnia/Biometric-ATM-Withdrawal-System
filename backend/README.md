@@ -85,7 +85,9 @@ python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 
 La base est migrée par `alembic/versions/0001_initial.py`, puis
 `0002_security.py` (second facteur de session, ordre d'audit), puis
-`0003_client_failed_verifications.py` (compteur d'échecs biométriques par client).
+`0003_client_failed_verifications.py` (compteur d'échecs biométriques par client), puis `0005_persistent_security_state.py`
+(nonces DAB et compteurs de limitation en base : ils survivent à un redémarrage ; `STATE_STORE=memory`
+les garde en mémoire, réservé aux tests). Appliquer `alembic upgrade head` avant de démarrer.
 Après `CLIENT_MAX_FAILED_VERIFICATIONS` échecs (3 par défaut) depuis le dernier
 succès, `/auth/challenge` répond `429 fallback_required` avec `Retry-After` ; le
 blocage se lève `CLIENT_FAILED_WINDOW_SECONDS` (900 s) après le dernier échec, ou

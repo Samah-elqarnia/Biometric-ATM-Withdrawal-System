@@ -163,9 +163,23 @@ le chiffrement réel est exercé, aucun mode « test-only » n'existe plus.
 
 ## Limites assumées
 
-- Les nonces DAB et les compteurs de limitation vivent **en mémoire du
-  processus**. Avec plusieurs réplicas, les remplacer par Redis ou une table
-  PostgreSQL partagée ; sinon un rejeu peut passer d'un réplica à l'autre.
+- Nonces DAB et compteurs de limitation : les classes du paquet `security`
+  (`NonceManager`, `RateLimiter`) restent **en mémoire du processus** (défaut des
+  tests unitaires et de l'usage autonome). Le backend les remplace au démarrage par
+  `DbNonceStore` et `DbRateLimiter` (`backend/app/services/persistent_state.py`),
+  de même interface, adossés aux tables `used_nonces` et `rate_limit_counters`
+  (migration `0005`). Un nonce consommé, un verrouillage de connexion ou la limite
+  TOTP survivent donc à un redémarrage, et sont partagés entre réplicas qui
+  utilisent la même base : un rejeu ne peut plus passer d'un réplica à l'autre.
+  Les nonces et les clés de compteurs (identifiant, IP, session) ne sont stockés
+  que sous forme d'empreinte HMAC-SHA256 (clé `SECURITY_HMAC_KEY`). Les entrées
+  expirées sont purgées périodiquement par le chemin d'écriture (et par
+  `purge_expired`). Si la base est indisponible, un nonce est **refusé** (échec
+  fermé) et la limitation renvoie une erreur 500 plutôt que de laisser passer.
+  `STATE_STORE=memory` force le mode mémoire (tests, processus unique jetable).
+  Les compteurs d'échecs biométriques par client sont déjà en base (`0003`).
+  Limite restante : le comptage est atomique par ligne (UPDATE), mais la
+  fenêtre est fixe et l'horloge murale de chaque réplica doit rester synchronisée.
 - La révocation des JWT combine le statut du compte (`users.status`) et une
   liste de révocation par `jti` : `POST /auth/logout` inscrit le `jti` du jeton
   dans la table `revoked_tokens` (migration `0004`), consultée à chaque requête
