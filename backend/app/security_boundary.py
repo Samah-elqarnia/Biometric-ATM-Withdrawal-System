@@ -6,7 +6,7 @@ Three sources of identity are accepted, and only these:
   ``POST /auth/login``), re-checked against the ``users`` row so a suspended
   account loses access immediately;
 * ATM: HMAC-signed headers ``X-ATM-ID``, ``X-ATM-Timestamp``, ``X-ATM-Nonce``
-  and ``X-ATM-Signature``, with clock skew and single-use nonce checks;
+  and ``X-ATM-Signature`` (covering method, path and the SHA-256 of the body), with clock skew and single-use nonce checks;
 * supervisor: a separate approval token in ``X-Supervisor-Approval`` whose
   ``operation_digest`` claim binds it to one operation.
 
@@ -25,6 +25,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from backend.app.database.connection import get_db
+from backend.app.raw_body import raw_body
 from backend.app.models import AtmDevice, RevokedToken, User
 from security.anti_replay.nonce_manager import ATM_NONCES
 from security.authentication.atm_auth import (
@@ -115,7 +116,7 @@ def get_actor(
     )
 
 
-def get_atm(
+async def get_atm(
     request: Request,
     atm_id: str | None = Header(None, alias=ATM_ID_HEADER),
     timestamp: str | None = Header(None, alias=ATM_TIMESTAMP_HEADER),
@@ -127,6 +128,9 @@ def get_atm(
         secrets = atm_secrets()
     except SecurityError as exc:
         raise http_error(exc) from exc
+    # The raw bytes are signed (E3-5); the middleware records them as the route
+    # handler consumes them, so neither side starves the other.
+    body = await raw_body(request)
     try:
         authenticated = verify_request(
             atm_id=atm_id or "",
@@ -135,6 +139,7 @@ def get_atm(
             signature=signature or "",
             method=request.method,
             path=request.url.path,
+            body=body,
             secret=secrets.get(atm_id or ""),
             nonces=ATM_NONCES,
         )

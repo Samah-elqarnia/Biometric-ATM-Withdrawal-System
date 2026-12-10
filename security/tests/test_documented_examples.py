@@ -42,9 +42,21 @@ DIGEST = "7a57f7ee05ad061fc7446e2e6c4f1f8f0c28f2e2d8bd9fdc1df93fd85be0e75e"
 TRANSACTION_SIGNATURE = "681d1534db5f51671c011f15098a53b3a7047b95a8b36c3fd9ec7463fc19fecc"
 REQUEST = ("55555555-5555-4555-8555-555555555555", 1700000000,
            "0123456789abcdef0123456789abcdef", "POST", "/withdrawals/authorize")
+# Cross-language vector: signer.test.js asserts the very same body, hash and signature.
+REQUEST_BODY = (
+    b'{"client_id":"11111111-1111-4111-8111-111111111111",'
+    b'"account_id":"22222222-2222-4222-8222-222222222222",'
+    b'"session_id":"33333333-3333-4333-8333-333333333333",'
+    b'"challenge_id":"44444444-4444-4444-8444-444444444444",'
+    b'"idempotency_key":"demo-key-0001","amount":"300.00"}'
+)
+REQUEST_BODY_SHA256 = "9a9234219cc0c8e508e5e79e7168e00ee4f1c6eb9cf90906cd965024107cd435"
+EMPTY_BODY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 REQUEST_TEXT = ("55555555-5555-4555-8555-555555555555\\n1700000000\\n"
-                "0123456789abcdef0123456789abcdef\\nPOST\\n/withdrawals/authorize")
-REQUEST_SIGNATURE = "a0f43aa65717b0d1f89965222bf7d81d0aa6b6838deb5673c59985261700723c"
+                "0123456789abcdef0123456789abcdef\\nPOST\\n/withdrawals/authorize\\n"
+                + REQUEST_BODY_SHA256)
+REQUEST_SIGNATURE = "3cd40d23b2935c069e353742a62d74073f64ac0f7b22bebf6ee896f7376ff428"
+EMPTY_BODY_SIGNATURE = "651ef6803ddaa384e26c2880193b2a514ee459c70a8acb2b66f19946ea32714c"
 
 
 def test_transaction_example_is_what_the_code_computes():
@@ -60,15 +72,18 @@ def test_transaction_example_is_what_the_code_computes():
 
 
 def test_request_example_is_what_the_code_computes():
-    text = canonical_request(*REQUEST).decode("utf-8")
+    text = canonical_request(*REQUEST, REQUEST_BODY).decode("utf-8")
     assert text == REQUEST_TEXT.replace("\\n", "\n")
-    assert sign_request(SECRET, *REQUEST) == REQUEST_SIGNATURE
+    assert sign_request(SECRET, *REQUEST, REQUEST_BODY) == REQUEST_SIGNATURE
+    assert sign_request(SECRET, *REQUEST, b"") == EMPTY_BODY_SIGNATURE
+    assert canonical_request(*REQUEST, b"").decode().endswith("\n" + EMPTY_BODY_SHA256)
 
 
 @pytest.mark.parametrize("doc", DOCS, ids=lambda path: path.name)
 def test_documents_show_exactly_these_values(doc):
     text = doc.read_text(encoding="utf-8")
     for value in (SECRET, DIGEST, TRANSACTION_SIGNATURE, REQUEST_TEXT, REQUEST_SIGNATURE,
+                  REQUEST_BODY.decode(),
                   *FIELDS.values()):
         assert value in text, (doc.name, value)
     assert CANONICAL_TEXT in text

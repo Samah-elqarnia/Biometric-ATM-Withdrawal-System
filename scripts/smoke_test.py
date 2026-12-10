@@ -66,6 +66,22 @@ def expect(response: httpx.Response, status: int, label: str) -> httpx.Response:
     return response
 
 
+PENDING_SIGNATURE = "pending-body-signature"
+
+
+class SignAtmRequests(httpx.Auth):
+    """Sign the exact body bytes at send time (the signature covers the body, E3-5)."""
+
+    def auth_flow(self, request: httpx.Request):
+        if request.headers.get("X-ATM-Signature") == PENDING_SIGNATURE:
+            request.headers["X-ATM-Signature"] = sign_request(
+                ATM_SECRET, ATM_ID, request.headers["X-ATM-Timestamp"],
+                request.headers["X-ATM-Nonce"], request.method, request.url.path,
+                request.read(),
+            )
+        yield request
+
+
 def atm_headers(method: str, path: str, *, nonce: str | None = None,
                 timestamp: int | None = None) -> dict[str, str]:
     timestamp = int(time.time()) if timestamp is None else timestamp
@@ -74,7 +90,7 @@ def atm_headers(method: str, path: str, *, nonce: str | None = None,
         "X-ATM-ID": ATM_ID,
         "X-ATM-Timestamp": str(timestamp),
         "X-ATM-Nonce": nonce,
-        "X-ATM-Signature": sign_request(ATM_SECRET, ATM_ID, timestamp, nonce, method, path),
+        "X-ATM-Signature": PENDING_SIGNATURE,
     }
 
 
@@ -166,7 +182,7 @@ def main() -> None:
     other_face = (ROOT / "images" / "faces"
                   / f"face_{(pair % 100) + 1:02d}.png").read_bytes()
 
-    with httpx.Client(base_url=BASE_URL, timeout=30.0) as http:
+    with httpx.Client(base_url=BASE_URL, timeout=30.0, auth=SignAtmRequests()) as http:
         spec = expect(http.get("/openapi.json"), 200, "API is up (/openapi.json)")
         if "/withdrawals/authorize" not in spec.json().get("paths", {}):
             fail("OpenAPI document does not list the withdrawal route")

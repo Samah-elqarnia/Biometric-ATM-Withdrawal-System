@@ -61,10 +61,15 @@ le secret du DAB (`ATM_KEYS[atm_id]`). Les champs sont séparés par un **saut d
 porte directement sur le texte
 
 ```text
-<atm_id>\n<timestamp>\n<nonce>\n<MÉTHODE en majuscules>\n<chemin sans chaîne de requête>
+<atm_id>\n<timestamp>\n<nonce>\n<MÉTHODE en majuscules>\n<chemin sans chaîne de requête>\n<SHA-256 hexadécimal du corps brut>
 ```
 
-Ni le corps ni la chaîne de requête ne sont signés (E3-5, non corrigé).
+Le dernier champ est le SHA-256 (hexadécimal minuscule) des octets exacts du corps de la
+requête ; un corps vide donne `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
+(E3-5). Une signature calculée sans empreinte du corps (ancien format à cinq champs) est
+refusée, sans compatibilité ascendante. La chaîne de requête n'est pas signée : elle est
+refusée en amont par nginx et par le signer. Le corps modifié après signature, ou une
+signature rejouée, donnent `401 authentication_failed` / `409 replay_detected`.
 
 **2. Transaction** (`X-Transaction-Signature`, `security/transaction_security/transaction_integrity.py`) :
 on construit le texte `withdrawal` suivi des champs **triés par nom**, au format
@@ -104,11 +109,17 @@ session_id=33333333-3333-4333-8333-333333333333
   `681d1534db5f51671c011f15098a53b3a7047b95a8b36c3fd9ec7463fc19fecc`
 
 Pour la requête `POST /withdrawals/authorize` du même DAB, avec
-`X-ATM-Timestamp: 1700000000` et `X-ATM-Nonce: 0123456789abcdef0123456789abcdef`, le
+`X-ATM-Timestamp: 1700000000`, `X-ATM-Nonce: 0123456789abcdef0123456789abcdef` et le corps
+JSON compact (sans espace, dans cet ordre de champs)
+`{"client_id":"11111111-1111-4111-8111-111111111111","account_id":"22222222-2222-4222-8222-222222222222","session_id":"33333333-3333-4333-8333-333333333333","challenge_id":"44444444-4444-4444-8444-444444444444","idempotency_key":"demo-key-0001","amount":"300.00"}`
+dont le SHA-256 est `9a9234219cc0c8e508e5e79e7168e00ee4f1c6eb9cf90906cd965024107cd435`, le
 texte signé est
-`55555555-5555-4555-8555-555555555555\n1700000000\n0123456789abcdef0123456789abcdef\nPOST\n/withdrawals/authorize`
+`55555555-5555-4555-8555-555555555555\n1700000000\n0123456789abcdef0123456789abcdef\nPOST\n/withdrawals/authorize\n9a9234219cc0c8e508e5e79e7168e00ee4f1c6eb9cf90906cd965024107cd435`
 et `X-ATM-Signature` vaut
-`a0f43aa65717b0d1f89965222bf7d81d0aa6b6838deb5673c59985261700723c`.
+`3cd40d23b2935c069e353742a62d74073f64ac0f7b22bebf6ee896f7376ff428`.
+
+Ce vecteur est vérifié à l'identique par `security/tests/test_documented_examples.py` (Python)
+et `deploy/atm-signer/signer.test.js` (Node).
 
 ## Variables d'environnement
 
