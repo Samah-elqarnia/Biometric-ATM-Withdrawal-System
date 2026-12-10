@@ -3,15 +3,19 @@
 #
 # Prerequis (non demarres par ce script) :
 #   - image `lot3-nginx` construite :  docker build -f deploy/nginx/Dockerfile -t lot3-nginx .
-#   - certificats : deploy/nginx/gen-certs.sh
-#   - backend FastAPI joignable depuis un conteneur sous le nom "backend" (hote :8000) et
-#     ATM signer sous "atm-signer" (hote :8080), via --add-host ...:host-gateway ; base jetable
-#     seedee (agent1) et DEMO_INITIAL_BALANCE=5000.00.
+#   - certificats : deploy/nginx/gen-certs.sh (appelle aussi deploy/gen-internal-certs.sh : TLS interne)
+#   - backend FastAPI en HTTP clair sur l'hote :8000 et ATM signer en HTTP clair sur l'hote :8080 ;
+#     base jetable seedee (agent1) et DEMO_INITIAL_BALANCE=5000.00.
+#     nginx joint ses amonts en HTTPS VERIFIE (AC interne, SAN backend / atm-signer) : le script
+#     place devant ces deux ports un relais TLS jetable (conteneur lot3-tlsfront, alias reseau
+#     "backend" et "atm-signer", certificats de deploy/internal-certs, relais TCP vers l'hote via
+#     host-gateway). nginx n'est pas modifie pour le test (aucune verification desactivee).
 # Variables obligatoires : STAFF_PASSWORD, FACE_ENR, FP_ENR, FACE_VER, FP_VER (PNG)
 # Optionnelles : BAD_FACE, BAD_FP (autre identite : essai du 429 fallback_required),
 #                HOST_GATEWAY (defaut host-gateway), KEEP=1 (ne pas supprimer les conteneurs lot3-*).
-# Le script cree et supprime UNIQUEMENT : conteneurs lot3-nginx, lot3-echo, lot3-nginx-echo, lot3-nginx-host et
-# reseau lot3-net. Ports hote : 8081 (HTTP), 8443 (HTTPS), 9080/9443 (nginx + stub d'echo), 9081 (nginx avec PUBLIC_HOST).
+#                INTERNAL_CERTS (defaut deploy/internal-certs).
+# Le script cree et supprime UNIQUEMENT : conteneurs lot3-nginx, lot3-echo, lot3-tlsfront, lot3-nginx-echo,
+# lot3-nginx-host et reseaux lot3-net et lot3-net-real. Ports hote : 8081 (HTTP), 8443 (HTTPS), 9080/9443 (nginx + stub d'echo), 9081 (nginx avec PUBLIC_HOST).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,8 +43,8 @@ hcount() { grep -ci "^$1:" "$TMP/h" || true; }
 
 cleanup() {
   if [ "${KEEP:-0}" != 1 ]; then
-    docker rm -f lot3-nginx lot3-echo lot3-nginx-echo lot3-nginx-host >/dev/null 2>&1
-    docker network rm lot3-net >/dev/null 2>&1
+    docker rm -f lot3-nginx lot3-echo lot3-tlsfront lot3-nginx-echo lot3-nginx-host >/dev/null 2>&1
+    docker network rm lot3-net lot3-net-real >/dev/null 2>&1
   fi
   rm -rf "$TMP"
 }
@@ -52,19 +56,39 @@ done
 GW="${HOST_GATEWAY:-host-gateway}"
 CERTS="$(dirname "$CA")"
 MTLS_DIR="${MTLS_DIR:-$HERE/certs-client}"
+IC="${INTERNAL_CERTS:-$ROOT/deploy/internal-certs}"
+[ -r "$IC/ca.crt" ] && [ -r "$IC/backend/server.key" ] && [ -r "$IC/atm-signer/server.key" ] || { echo "certificats internes absents : lancer deploy/gen-internal-certs.sh" >&2; exit 2; }
+ICA=(-v "$IC/ca.crt:/etc/nginx/internal-ca.crt:ro")
 MBASE="https://localhost:$MTLS_PORT"
 [ -r "$CERTS/client-ca.crt" ] && [ -r "$MTLS_DIR/client.crt" ] || { echo "certificats mTLS absents : lancer deploy/nginx/gen-certs.sh (ou gen-mtls-certs.sh)" >&2; exit 2; }
 
 # --------------------------------------------------------------------------- demarrage
-docker rm -f lot3-nginx lot3-echo lot3-nginx-echo lot3-nginx-host >/dev/null 2>&1
-docker network rm lot3-net >/dev/null 2>&1
+docker rm -f lot3-nginx lot3-echo lot3-tlsfront lot3-nginx-echo lot3-nginx-host >/dev/null 2>&1
+docker network rm lot3-net lot3-net-real >/dev/null 2>&1
 docker network create lot3-net >/dev/null || exit 2
-docker run -d --name lot3-nginx --add-host "backend:$GW" --add-host "atm-signer:$GW" \
-  -e PUBLIC_HTTPS_PORT=$HTTPS_PORT -v "$CERTS:/etc/nginx/certs:ro" \
+docker network create lot3-net-real >/dev/null || exit 2   # relais TLS + nginx vers le vrai backend (alias distincts de lot3-net : pas de DNS partage avec le stub)
+# Relais TLS vers le backend et le signer de l'hote (plain HTTP) : TLS serveur avec les certificats
+# internes de test (backend:8000 -> hote:8000, atm-signer:8080 -> hote:8080).
+cat > "$TMP/tlsfront.js" <<'JS'
+const tls = require('tls'), net = require('net'), fs = require('fs');
+for (const [name, port] of [['backend', 8000], ['atm-signer', 8080]]) {
+  tls.createServer({ cert: fs.readFileSync(`/pki/${name}/server.crt`), key: fs.readFileSync(`/pki/${name}/server.key`),
+    minVersion: 'TLSv1.2' }, (c) => {
+    const u = net.connect(port, 'hostgw');
+    c.pipe(u).pipe(c);
+    const end = () => { c.destroy(); u.destroy(); };
+    c.on('error', end); u.on('error', end); c.on('close', end); u.on('close', end);
+  }).listen(port, '0.0.0.0');
+}
+JS
+docker run -d --name lot3-tlsfront --network lot3-net-real --network-alias backend --network-alias atm-signer \
+  --add-host "hostgw:$GW" -v "$TMP/tlsfront.js:/tlsfront.js:ro" -v "$IC:/pki:ro" node:22-alpine node /tlsfront.js >/dev/null || exit 2
+docker run -d --name lot3-nginx --network lot3-net-real \
+  -e PUBLIC_HTTPS_PORT=$HTTPS_PORT -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" \
   -p $HTTP_PORT:80 -p $HTTPS_PORT:443 -p $MTLS_PORT:8443 "$IMAGE" >/dev/null || exit 2
 
 cat > "$TMP/echo.js" <<'JS'
-const http = require('http'), crypto = require('crypto');
+const https = require('https'), crypto = require('crypto'), fs = require('fs');
 const handler = (req, res) => {
   const chunks = [];
   req.on('data', (d) => chunks.push(d));
@@ -81,15 +105,18 @@ const handler = (req, res) => {
       detail: { code: 'echo_error', message: 'echo' } }));
   });
 };
-http.createServer(handler).listen(8000, '0.0.0.0');
-http.createServer(handler).listen(8080, '0.0.0.0');
+// HTTPS avec les certificats internes de test : backend:8000 et atm-signer:8080 (SAN distincts).
+for (const [name, port] of [['backend', 8000], ['atm-signer', 8080]]) {
+  https.createServer({ cert: fs.readFileSync(`/pki/${name}/server.crt`), key: fs.readFileSync(`/pki/${name}/server.key`) },
+    handler).listen(port, '0.0.0.0');
+}
 JS
 docker run -d --name lot3-echo --network lot3-net --network-alias backend --network-alias atm-signer \
-  -v "$TMP/echo.js:/echo.js:ro" node:22-alpine node /echo.js >/dev/null || exit 2
+  -v "$TMP/echo.js:/echo.js:ro" -v "$IC:/pki:ro" node:22-alpine node /echo.js >/dev/null || exit 2
 docker run -d --name lot3-nginx-echo --network lot3-net -e PUBLIC_HTTPS_PORT=$EHTTPS \
-  -v "$CERTS:/etc/nginx/certs:ro" -p $EHTTP:80 -p $EHTTPS:443 "$IMAGE" >/dev/null || exit 2
+  -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" -p $EHTTP:80 -p $EHTTPS:443 "$IMAGE" >/dev/null || exit 2
 docker run -d --name lot3-nginx-host --network lot3-net -e PUBLIC_HTTPS_PORT=$HTTPS_PORT -e PUBLIC_HOST=example.test \
-  -v "$CERTS:/etc/nginx/certs:ro" -p 9081:80 "$IMAGE" >/dev/null || exit 2
+  -v "$CERTS:/etc/nginx/certs:ro" "${ICA[@]}" -p 9081:80 "$IMAGE" >/dev/null || exit 2
 for i in $(seq 1 30); do
   [ "$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "$BASE/healthz")" = 200 ] &&
   [ "$(curl -s --cacert "$CA" -o /dev/null -w '%{http_code}' "$EBASE/healthz")" = 200 ] && break

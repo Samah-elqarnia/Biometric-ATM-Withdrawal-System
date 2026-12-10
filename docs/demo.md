@@ -519,7 +519,8 @@ fictifs). Recadrer ou flouter l'identifiant interne des clients.
   mentions « Non vérifié (navigateur) ». Les procédures manuelles du lot de tests sont dans
   `tests/integration/parcours_navigateur.md`.
 - Compteurs et nonces conservés en base (migration `0005`) : ils survivent à un redémarrage ; `STATE_STORE=memory` les remet en mémoire.
-- Certificats de test, liaisons internes (nginx, signer, backend) en HTTP clair sur réseaux Docker
-  internes, pas de mTLS.
+- Certificats de test ; liaisons internes (nginx, signer, backend, PostgreSQL) en TLS vérifié avec
+  une AC interne de test (`deploy/gen-internal-certs.sh`, à lancer si `.env` existait déjà), sans
+  mTLS interne ; mTLS externe sur le port 8444 pour les DAB.
 - Clients, comptes et transactions fictifs. Ce document ne constitue ni une attestation de
   conformité réglementaire ni une autorisation d'une autorité de protection des données.

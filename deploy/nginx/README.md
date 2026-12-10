@@ -55,15 +55,26 @@ signer exige `req.url` exact.
 ## Flux et protections
 
 ```
-navigateur --TLS 1.2/1.3--> nginx --HTTP, reseau interne--> backend   (personnel, JWT)
-navigateur --TLS 1.2/1.3--> nginx --HTTP, reseau interne--> signer --HTTP, reseau interne--> backend (DAB, HMAC)
+navigateur --TLS 1.2/1.3--> nginx --HTTPS verifie, reseau interne--> backend   (personnel, JWT)
+navigateur --TLS 1.2/1.3--> nginx --HTTPS verifie--> signer --HTTPS verifie--> backend (DAB, HMAC)
+backend --TLS verify-full--> PostgreSQL
 ```
 
 1. Navigateur -> nginx : TLS (TLS 1.2 et 1.3, suites AEAD a echange ECDHE, tickets de session
    desactives). Certificat de test signe par une AC locale (voir `gen-certs.sh`).
-2. nginx -> backend et nginx -> signer, signer -> backend : **HTTP en clair** sur le reseau interne
-   du Lot 4 (reseau Docker non publie). Ces liens ne sont **pas chiffres** ; la protection repose
-   sur l'isolation reseau (seul nginx publie des ports). Ce n'est pas du TLS de bout en bout.
+2. nginx -> backend, nginx -> signer, signer -> backend : **HTTPS verifie** (R-101 / S-052).
+   `conf/upstream-tls.conf` : `proxy_ssl_verify on`, `proxy_ssl_trusted_certificate
+   /etc/nginx/internal-ca.crt` (AC interne de test, montee en lecture seule), `proxy_ssl_name`
+   = `backend` / `atm-signer` (SAN des certificats), TLS 1.2/1.3. Sans ce fichier nginx ne demarre
+   pas. Certificats : `deploy/gen-internal-certs.sh` (AC distincte de celle du navigateur ; cle de
+   l'AC detruite apres emission ; `gen-certs.sh` l'appelle). Aucun mode « sans verification »
+   n'existe. Pas de certificat client sur ces liens (pas de mTLS interne). Le backend -> PostgreSQL
+   est aussi en TLS (voir le README racine). Seul le port 80 de nginx (redirection) reste en HTTP.
+   Preuve par le comportement (`deploy/compose-smoke.sh`, section 9) : un client TLS du conteneur
+   nginx (busybox wget, `SSL_CERT_FILE` = la meme AC) joint backend et signer en HTTPS, est refuse
+   en clair, refuse sans l'AC et refuse par IP (hors SAN) ; trois nginx jetables, avec le MEME
+   `conf/upstream-tls.conf` que la production devant le vrai backend, repondent 200 avec la bonne AC
+   et le bon nom, et 502 avec une AC inconnue ou un mauvais `proxy_ssl_name`.
 3. Authentification HMAC du DAB : le signer ajoute `X-ATM-ID/Timestamp/Nonce/Signature` (et
    `X-Transaction-Signature` pour le retrait). C'est une authentification applicative, **pas** du
    chiffrement : le HMAC ne protege pas la confidentialite du corps.
@@ -167,8 +178,8 @@ tout routage : rien n'atteint le signer.
   detenteur du secret HMAC ; l'AC de test n'est ni protegee, ni revocable (pas de CRL/OCSP), pas de
   duree de vie courte ni de renouvellement. De vrais DAB exigeraient une PKI de production (AC
   protegee, un certificat par DAB dans un module materiel, revocation, rotation). Le certificat
-  client prouve la possession d'une cle, pas l'integrite du poste DAB. Aucun lien interne
-  (nginx -> signer -> backend) n'est en TLS.
+  client prouve la possession d'une cle, pas l'integrite du poste DAB. Les liens internes
+  (nginx -> signer -> backend) sont en TLS verifie avec une AC interne distincte, elle aussi de test.
 
 ## Redirection HTTP -> HTTPS avec un port public non standard
 
@@ -190,10 +201,10 @@ deploy/nginx/gen-certs.sh
 docker build -f deploy/nginx/Dockerfile -t lot3-nginx .
 # 3. verification de la configuration
 docker run --rm -v "$PWD/deploy/nginx/certs:/etc/nginx/certs:ro" \
+  -v "$PWD/deploy/internal-certs/ca.crt:/etc/nginx/internal-ca.crt:ro" \
   --add-host backend:127.0.0.1 --add-host atm-signer:127.0.0.1 lot3-nginx nginx -t
-# 4. execution (exemple ; backend et signer doivent ecouter sur une adresse joignable par le conteneur)
-docker run -d --name lot3-nginx --add-host backend:host-gateway --add-host atm-signer:host-gateway \
-  -e PUBLIC_HTTPS_PORT=8443 -v "$PWD/deploy/nginx/certs:/etc/nginx/certs:ro" -p 8081:80 -p 8443:443 lot3-nginx
+# 4. execution : en pratique via Docker Compose (backend et signer en HTTPS, certificats internes).
+#    Hors Compose, backend et signer doivent repondre en HTTPS (SAN backend / atm-signer) sous ces noms.
 curl --cacert deploy/nginx/certs/ca.crt https://localhost:8443/agency/
 ```
 
@@ -206,8 +217,12 @@ Prerequis : image construite, certificats generes, backend et signer en marche (
 seedee, `DEMO_INITIAL_BALANCE=5000.00`), variables `STAFF_PASSWORD`, `FACE_ENR`, `FP_ENR`,
 `FACE_VER`, `FP_VER` (PNG synthetiques de `biometrics.evaluation.experiments.generate_capture`),
 facultativement `BAD_FACE`/`BAD_FP` (autre identite). Le script demarre et supprime ses propres
-conteneurs `lot3-nginx`, `lot3-echo`, `lot3-nginx-echo` et le reseau `lot3-net` (un second nginx
-devant un amont factice qui renvoie les en-tetes recus). Ports hote : 8081, 8443, 9444 (mTLS), 9080, 9443. Les cas mTLS (section 6d) utilisent `certs-client/`
+conteneurs `lot3-nginx`, `lot3-echo`, `lot3-tlsfront`, `lot3-nginx-echo`, `lot3-nginx-host` et les reseaux
+`lot3-net` et `lot3-net-real` (un second nginx devant un amont factice HTTPS qui renvoie les en-tetes
+recus). Le backend et le signer reels tournent en HTTP sur l'hote (8000/8080) : `lot3-tlsfront` est un
+relais TLS jetable (certificats de `deploy/internal-certs`, SAN `backend` / `atm-signer`) qui les
+precede, de sorte que nginx les joint en HTTPS verifie comme en Compose. Il faut donc
+`deploy/gen-internal-certs.sh` (variable `INTERNAL_CERTS`). Ports hote : 8081, 8443, 9444 (mTLS), 9080, 9443. Les cas mTLS (section 6d) utilisent `certs-client/`
 (`MTLS_DIR` pour changer).
 Il affiche `[ok]`, `[FAIL]` ou `[skip]` et un bilan ; code de retour 0 si aucun echec.
 
@@ -218,7 +233,7 @@ Il affiche `[ok]`, `[FAIL]` ou `[skip]` et un bilan ; code de retour 0 si aucun 
   biometrie, TOTP, signature de transaction). `conf/atm-access.conf` permet de limiter par IP.
 - E3-5 corrige pour le corps : `X-ATM-Signature` couvre le SHA-256 du corps brut (pas la query,
   refusee en amont).
-- Liens internes en HTTP clair ; mTLS seulement sur le listener 8443 des DAB, avec une AC de test
+- Liens internes en HTTPS verifie (AC interne de test, pas de mTLS interne) ; mTLS externe seulement sur le listener 8443 des DAB, avec une AC de test
   (voir la section dediee) ; le listener 443 n'exige aucun certificat client.
 - Journal d'erreurs : peut contenir des query strings (voir plus haut).
 - Certificat de test, pas de HSTS, pas de limitation fine par utilisateur (limiteurs par IP, qui

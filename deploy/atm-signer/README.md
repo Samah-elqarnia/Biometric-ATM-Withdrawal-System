@@ -13,8 +13,15 @@ Variables obligatoires :
 - `ATM_ID` : identifiant du DAB actif, égal à `SEED_ATM_ID` côté backend ;
 - `ATM_SECRET` : secret HMAC d'au moins 32 caractères, égal à `ATM_KEYS[ATM_ID]`
   côté backend ;
-- `ATM_BACKEND_ORIGIN` : origine HTTP interne fixe, par exemple
-  `http://backend:8000`, sans chemin, paramètres ni identifiants.
+- `ATM_BACKEND_ORIGIN` : origine HTTP(S) interne fixe, par exemple
+  `https://backend:8000`, sans chemin, paramètres ni identifiants.
+
+TLS interne (R-101), facultatif hors Compose, fourni par `docker-compose.yml` :
+
+- `ATM_BACKEND_CA_FILE` : AC interne qui approuve le certificat du backend (origine `https`
+  uniquement) ; le certificat (chaîne et nom) est toujours vérifié, TLS 1.2 minimum ;
+- `ATM_SIGNER_TLS_CERT` et `ATM_SIGNER_TLS_KEY` (ensemble) : le signer sert alors en HTTPS
+  vers nginx (SAN `atm-signer`) ; sans eux il sert en HTTP (tests unitaires, développement local).
 
 `ATM_SIGNER_HOST` vaut `0.0.0.0` et `ATM_SIGNER_PORT` vaut `8080` par défaut.
 Le service refuse le démarrage sans la configuration obligatoire. La limite de

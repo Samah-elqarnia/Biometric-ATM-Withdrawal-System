@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
+import { execSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { createServer, readConfig } from './server.js';
 import { bodySha256, newHeaders, signRequest, transactionSignature } from './signing.js';
@@ -77,7 +82,83 @@ test('configuration fails closed', () => {
   assert.throws(() => readConfig({ ATM_ID, ATM_SECRET: SECRET,
     ATM_BACKEND_ORIGIN: 'http://backend:8000/other' }), /HTTP origin without path/);
   assert.throws(() => readConfig({ ATM_ID, ATM_SECRET: SECRET,
-    ATM_BACKEND_ORIGIN: 'https://backend:8000' }), /HTTP origin/);
+    ATM_BACKEND_ORIGIN: 'ftp://backend:8000' }), /HTTP origin/);
+  // TLS interne : https accepte ; une AC sans origine https ou un certificat sans cle : refus.
+  assert.equal(readConfig({ ATM_ID, ATM_SECRET: SECRET,
+    ATM_BACKEND_ORIGIN: 'https://backend:8000' }).origin.protocol, 'https:');
+  assert.throws(() => readConfig({ ATM_ID, ATM_SECRET: SECRET,
+    ATM_BACKEND_ORIGIN: 'http://backend:8000', ATM_BACKEND_CA_FILE: '/x' }), /requires an https/);
+  assert.throws(() => readConfig({ ATM_ID, ATM_SECRET: SECRET,
+    ATM_BACKEND_ORIGIN: 'https://backend:8000', ATM_SIGNER_TLS_CERT: '/x' }), /together/);
+});
+
+// --- TLS interne (R-101) : certificats de test generes par openssl dans un repertoire jetable.
+function makePki() {
+  const dir = mkdtempSync(join(tmpdir(), 'signer-tls-'));
+  const sh = (cmd) => execSync(cmd, { cwd: dir, stdio: 'pipe' });
+  const ca = (name) => {
+    sh(`openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ${name}.key ` +
+       `-out ${name}.crt -days 2 -subj /CN=${name} -addext basicConstraints=critical,CA:TRUE`);
+  };
+  const leaf = (name, signer) => {
+    writeFileSync(join(dir, `${name}.ext`), 'subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n');
+    sh(`openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ${name}.key -out ${name}.csr -subj /CN=${name}`);
+    sh(`openssl x509 -req -in ${name}.csr -CA ${signer}.crt -CAkey ${signer}.key -CAcreateserial ` +
+       `-days 2 -extfile ${name}.ext -out ${name}.crt`);
+  };
+  ca('ca'); ca('otherca'); leaf('server', 'ca'); leaf('rogue', 'otherca');
+  const read = (f) => readFileSync(join(dir, f));
+  return { dir, read };
+}
+
+function request(url, ca, body = '{}') {
+  return new Promise((resolve, reject) => {
+    const req = https.request(url, { method: 'POST', ca,
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } },
+    (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+test('TLS interne : serveur HTTPS cote nginx, backend https verifie par la CA', async () => {
+  const pki = makePki();
+  try {
+    const seen = [];
+    const backend = https.createServer({ cert: pki.read('server.crt'), key: pki.read('server.key') },
+      (req, res) => { seen.push(req.url); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); });
+    await new Promise((r) => backend.listen(0, '127.0.0.1', r)); servers.push(backend);
+    const origin = new URL(`https://localhost:${backend.address().port}`);
+    const mk = (extra) => createServer({ atmId: ATM_ID, secret: SECRET, origin,
+      maxBodyBytes: 1024 * 1024, timeoutMs: 2000, tls: { cert: pki.read('server.crt'), key: pki.read('server.key') }, ...extra });
+
+    const good = mk({ backendCa: pki.read('ca.crt') });
+    await new Promise((r) => good.listen(0, '127.0.0.1', r)); servers.push(good);
+    const goodUrl = `https://localhost:${good.address().port}/auth/challenge`;
+    assert.equal(await request(goodUrl, pki.read('ca.crt')), 200);
+    assert.deepEqual(seen, ['/auth/challenge']);
+    // cote nginx : le client doit lui aussi verifier le signer (CA inconnue -> echec)
+    await assert.rejects(request(goodUrl, pki.read('otherca.crt')), /certificate/i);
+    // texte clair vers le port TLS : aucune reponse HTTP
+    await assert.rejects(new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port: good.address().port, method: 'POST', path: '/auth/challenge', timeout: 2000 },
+        (res) => resolve(res.statusCode));
+      req.on('error', reject); req.on('timeout', () => req.destroy(new Error('timeout'))); req.end('{}');
+    }));
+
+    // AC du backend inconnue du signer : le relais echoue (502), la requete n'atteint pas le backend
+    const before = seen.length;
+    const untrusting = mk({ backendCa: pki.read('otherca.crt') });
+    await new Promise((r) => untrusting.listen(0, '127.0.0.1', r)); servers.push(untrusting);
+    assert.equal(await request(`https://localhost:${untrusting.address().port}/auth/challenge`, pki.read('ca.crt')), 502);
+    // nom non couvert par le certificat : refus (verification du nom)
+    const wrongName = mk({ backendCa: pki.read('ca.crt'), origin: new URL(`https://127.0.0.2:${backend.address().port}`) });
+    await new Promise((r) => wrongName.listen(0, '127.0.0.1', r)); servers.push(wrongName);
+    assert.equal(await request(`https://localhost:${wrongName.address().port}/auth/challenge`, pki.read('ca.crt')), 502);
+    assert.equal(seen.length, before);
+  } finally {
+    rmSync(pki.dir, { recursive: true, force: true });
+  }
 });
 
 test('multipart bytes and boundary are unchanged; injected headers are replaced', async () => {

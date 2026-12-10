@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import { pathToFileURL } from 'node:url';
 import { ROUTES, newHeaders } from './signing.js';
 
@@ -22,7 +24,7 @@ export function readConfig(env = process.env) {
   } catch {
     throw new Error('ATM_BACKEND_ORIGIN must be an HTTP origin');
   }
-  if (origin.protocol !== 'http:' || origin.username || origin.password ||
+  if (!['http:', 'https:'].includes(origin.protocol) || origin.username || origin.password ||
       origin.pathname !== '/' || origin.search || origin.hash) {
     throw new Error('ATM_BACKEND_ORIGIN must be an HTTP origin without path or credentials');
   }
@@ -30,8 +32,21 @@ export function readConfig(env = process.env) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('ATM_SIGNER_PORT must be a valid port');
   }
+  // TLS interne (R-101). Origine https : le certificat du backend est TOUJOURS verifie (chaine
+  // + nom) ; ATM_BACKEND_CA_FILE ajoute l'AC interne de test. Aucun mode « sans verification ».
+  const caFile = env.ATM_BACKEND_CA_FILE;
+  if (caFile && origin.protocol !== 'https:') {
+    throw new Error('ATM_BACKEND_CA_FILE requires an https ATM_BACKEND_ORIGIN');
+  }
+  const certFile = env.ATM_SIGNER_TLS_CERT;
+  const keyFile = env.ATM_SIGNER_TLS_KEY;
+  if (Boolean(certFile) !== Boolean(keyFile)) {
+    throw new Error('ATM_SIGNER_TLS_CERT and ATM_SIGNER_TLS_KEY must be set together');
+  }
+  const backendCa = caFile ? fs.readFileSync(caFile) : undefined;
+  const tls = certFile ? { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) } : undefined;
   return {
-    atmId, secret, origin,
+    atmId, secret, origin, backendCa, tls,
     host: env.ATM_SIGNER_HOST || '0.0.0.0', port,
     maxBodyBytes: MAX_BODY_BYTES, timeoutMs: UPSTREAM_TIMEOUT_MS,
   };
@@ -79,9 +94,14 @@ function relay(config, path, body, contentType, res) {
     'Content-Type': contentType,
     'Content-Length': String(body.length),
   };
-  const upstream = http.request(new URL(path, config.origin), {
-    method: 'POST', headers, timeout: config.timeoutMs,
-  }, (response) => {
+  const secure = config.origin.protocol === 'https:';
+  const options = { method: 'POST', headers, timeout: config.timeoutMs };
+  if (secure) {
+    options.minVersion = 'TLSv1.2';
+    options.rejectUnauthorized = true;
+    if (config.backendCa) options.ca = config.backendCa;
+  }
+  const upstream = (secure ? https : http).request(new URL(path, config.origin), options, (response) => {
     if (response.statusCode >= 300 && response.statusCode < 400) {
       response.resume();
       error(res, 502, 'upstream_redirect', 'Backend redirect refused');
@@ -107,7 +127,7 @@ function relay(config, path, body, contentType, res) {
 }
 
 export function createServer(config) {
-  const server = http.createServer(async (req, res) => {
+  const handler = async (req, res) => {
     const path = req.url;
     if (!ROUTES.has(path)) {
       error(res, 404, 'not_found', 'Route not found');
@@ -145,7 +165,10 @@ export function createServer(config) {
           status === 413 ? 'Request too large' : 'Invalid request');
       }
     }
-  });
+  };
+  const server = config.tls
+    ? https.createServer({ ...config.tls, minVersion: 'TLSv1.2' }, handler)
+    : http.createServer(handler);
   server.requestTimeout = 15_000;
   server.headersTimeout = 15_000;
   return server;

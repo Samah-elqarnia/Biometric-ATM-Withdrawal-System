@@ -8,11 +8,16 @@
 # "backend" (SAN localhost et 127.0.0.1, serverAuth) deviennent la CA et le certificat serveur
 # de nginx (server.crt / server.key). Le certificat client DAB est supprime (mTLS non
 # utilise) et la cle de l'AC aussi (plus necessaire apres emission).
+# Appelle aussi deploy/gen-internal-certs.sh (TLS interne, AC distincte de celle-ci).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 out="${1:-$here/certs}"
+
+# TLS interne (nginx -> signer/backend, signer -> backend, backend -> PostgreSQL) : AC de test et
+# certificats par service dans deploy/internal-certs. Idempotent, n'ecrase rien (FORCE sans effet).
+bash "$here/../gen-internal-certs.sh"
 
 if [ -e "$out/server.crt" ] && [ "${FORCE:-0}" != "1" ]; then
   echo "$out/server.crt existe deja (FORCE=1 pour regenerer)."

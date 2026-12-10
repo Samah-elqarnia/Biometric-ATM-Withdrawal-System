@@ -52,3 +52,6 @@ docs/phase2_*
 !docs/presentation/**
 !docs/captures/
 !docs/captures/**
+
+# TLS interne de TEST (deploy/gen-internal-certs.sh) : repertoire entier, jamais versionne
+deploy/internal-certs/
