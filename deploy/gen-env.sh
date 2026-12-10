@@ -8,7 +8,9 @@
 #   deploy/gen-env.sh --output chemin          autre fichier de sortie
 #
 # Les secrets ne sont jamais affiches (seul le mot de passe fictif du personnel, sur demande).
-# Le fichier est cree en mode 600 ; .env est ignore par git.
+# Le fichier est cree en mode 600 ; .env est ignore par git. Apres creation, appelle
+# deploy/gen-internal-certs.sh (certificats du TLS interne, idempotent). Avec un .env deja
+# present, le script refuse et ne touche a rien : lancer alors deploy/gen-internal-certs.sh seul.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -94,6 +96,8 @@ mv -f "$tmp" "$out"
 trap - EXIT
 chmod 600 "$out"
 echo "$out cree (mode 600). Secrets non affiches."
+# TLS interne (R-101) : docker-compose.yml monte deploy/internal-certs. Idempotent, n'ecrase rien.
+bash "$here/gen-internal-certs.sh"
 if [ "$show" = 1 ]; then
   echo "Identifiants FICTIFS de demonstration du personnel (un meme mot de passe de test) :"
   echo "  comptes : agent1, supervisor1, auditor1, admin1"

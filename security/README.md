@@ -241,8 +241,11 @@ d'impact (finalité, base légale, minimisation) :
   demanderaient une PKI de production (AC protégée, certificat par DAB, révocation, rotation) ;
   ici rien de tel n'est fourni. Le mTLS s'ajoute à la signature HMAC, il ne la remplace pas : le
   DAB s'authentifie par signature HMAC (`X-ATM-*`), calculée par le signer
-  (`deploy/atm-signer/`) qui détient le secret. Les liens internes nginx, signer
-  et backend sont en HTTP. `scripts/generate_test_certs.sh` produit des
+  (`deploy/atm-signer/`) qui détient le secret. Les liens internes (nginx -> signer, nginx -> backend,
+  signer -> backend, backend -> PostgreSQL) sont en TLS vérifié (R-101 / S-052) avec une AC interne
+  de test (`deploy/gen-internal-certs.sh`) : le HMAC reste l'authentification du DAB, le TLS
+  protège la confidentialité et l'intégrité du lien, sans certificat client interne. Seul le port 80
+  de nginx (redirection) reste en HTTP. `scripts/generate_test_certs.sh` produit des
   certificats de démonstration locaux ; le certificat client qu'il génère n'est
   utilisé nulle part (celui du mTLS vient de `gen-mtls-certs.sh`).
 - Les seuils biometrics restent des valeurs de démonstration : la sécurité

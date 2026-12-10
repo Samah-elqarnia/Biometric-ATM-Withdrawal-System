@@ -50,8 +50,15 @@ Depuis la racine du dépôt :
 ```bash
 deploy/gen-env.sh                       # crée .env (mode 600, ignoré par git), secrets aléatoires non affichés
 deploy/gen-env.sh --show-demo-credentials   # (autre option) affiche le mot de passe FICTIF du personnel
-deploy/nginx/gen-certs.sh               # certificats de test dans deploy/nginx/certs/ (ignorés par git)
+deploy/nginx/gen-certs.sh               # certificats de test dans deploy/nginx/certs/ (ignorés par git) ;
+                                        # appelle aussi deploy/gen-internal-certs.sh
+deploy/gen-internal-certs.sh            # TLS interne : AC de test + un certificat par service dans
+                                        # deploy/internal-certs/ (ignoré par git, idempotent, n'écrase rien)
 ```
+
+`deploy/gen-env.sh` appelle aussi `deploy/gen-internal-certs.sh` après avoir créé `.env`. Avec un `.env`
+déjà présent (le script refuse alors de le toucher), lancez simplement `deploy/gen-internal-certs.sh` :
+`docker compose` s'arrête sinon, car `tls-init` et nginx montent `deploy/internal-certs/`.
 
 `deploy/gen-env.sh` refuse d'écraser un `.env` existant ; `--force` le remplace (tous les
 secrets changent : réinitialiser aussi la base avec `docker compose down -v`). Le modèle des
@@ -73,9 +80,16 @@ Interfaces (le navigateur doit approuver `deploy/nginx/certs/ca.crt`, voir « D�
 - DAB simulé : <https://localhost:8443/atm/>
 - HTTP <http://localhost:8081/> redirige (301) vers HTTPS.
 
-Seul nginx est publié sur l'hôte (127.0.0.1:8443 et 127.0.0.1:8081 ; `BIND_ADDR`,
-`PUBLIC_HTTPS_PORT`, `PUBLIC_HTTP_PORT` et `PUBLIC_HOST` dans `.env`). PostgreSQL, le backend et
-le signer ne sont pas publiés.
+Seul nginx est publié sur l'hôte ; PostgreSQL, le backend et le signer ne le sont pas.
+
+| Port hôte (défaut) | Rôle | Variable `.env` | Liaison |
+|---|---|---|---|
+| 8443 | HTTPS public (portail, DAB simulé, `/api/`) | `PUBLIC_HTTPS_PORT` | `BIND_ADDR` (127.0.0.1) |
+| 8081 | HTTP, redirection 301 vers HTTPS | `PUBLIC_HTTP_PORT` | `BIND_ADDR` (127.0.0.1) |
+| 8444 | listener mTLS des DAB (certificat client obligatoire, quatre routes DAB seulement) | `MTLS_PORT` | toujours 127.0.0.1 |
+
+Exemple mTLS (certificats de test de `deploy/nginx/gen-mtls-certs.sh`) :
+`curl --cacert deploy/nginx/certs/ca.crt --cert deploy/nginx/certs-client/client.crt --key deploy/nginx/certs-client/client.key -X POST ... https://localhost:8444/api/atm/auth/challenge`.
 
 **Comptes fictifs de démonstration** (créés par `backend/seed.py`) : `agent1`, `supervisor1`,
 `auditor1`, `admin1`. Ils partagent un mot de passe de test, valeur de `SEED_STAFF_PASSWORD`
@@ -86,8 +100,9 @@ l'enrôlement du portail (solde initial fictif `DEMO_INITIAL_BALANCE`, 5000.00 D
 
 | Service | Rôle | Réseaux | Publié |
 |---|---|---|---|
-| `db` | PostgreSQL 16 (volume nommé `atmdemo_pgdata`, base `atm` dédiée à la démonstration) | `db-net` | non |
-| `migrate` | `alembic upgrade head` puis seed, une fois, puis s'arrête | `db-net` | non |
+| `tls-init` | copie les clés TLS internes vers des volumes (propriétaire du service, mode 600), une fois, sans réseau | aucun | non |
+| `db` | PostgreSQL 16, TLS obligatoire (volume nommé `atmdemo_pgdata`, base `atm` dédiée à la démonstration) | `db-net` | non |
+| `migrate` | `alembic upgrade head` puis seed, une fois, puis s'arrête (connexion `verify-full`) | `db-net` | non |
 | `backend` | FastAPI, Uvicorn `--workers 1 --proxy-headers --forwarded-allow-ips=<IP fixe de nginx>` | `internal`, `db-net` | non |
 | `atm-signer` | signe les requêtes du DAB (secret HMAC côté serveur) | `internal` | non |
 | `nginx` | TLS, deux frontends compilés, routage `/api/` (IP fixe `NGINX_IP`, 172.28.10.10 par défaut) | `edge`, `internal` | 8443, 8081 |
@@ -127,8 +142,9 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider secu
 # Fumée de la pile Compose (pile démarrée) : HTTPS, parcours complet, refus, 429, secours,
 # audit, isolation réseau, X-Forwarded-For forgé ; code de retour non nul au premier échec
 deploy/compose-smoke.sh
-# Routage nginx seul (démarre ses propres conteneurs lot3-*, ports 8081/8443 : arrêter la pile
-# Compose avant ; voir deploy/nginx/README.md pour les variables requises)
+# Routage nginx seul (démarre ses propres conteneurs lot3-*, ports 8081/8443/9080/9081/9443/9444 : arrêter la
+# pile Compose avant ; backend/signer de l'hôte sur 8000/8080 derrière un relais TLS jetable ;
+# voir deploy/nginx/README.md pour les variables requises)
 deploy/nginx/test_routing.sh
 ```
 
@@ -155,8 +171,17 @@ une seule fois au démarrage.
   `deploy/backend/requirements.lock.txt` (`backend/requirements.txt`, non modifié, ne donne que
   des bornes) ; Pillow est en 11.3.0 dans l'image alors que la suite locale utilise la version
   de `.venv`.
-- Liens nginx, signer et backend en HTTP clair sur des réseaux Docker internes (pas de TLS de
-  bout en bout, pas de mTLS). Le conteneur nginx démarre son processus maître en root avec
+- TLS interne (R-101 / S-052), avec une AC de TEST (`deploy/gen-internal-certs.sh`, clé de l'AC
+  détruite après émission, certificats avec pour SAN le nom de service) : nginx -> signer,
+  nginx -> backend (routes du personnel), signer -> backend et backend/migrate -> PostgreSQL sont
+  chiffrés ET vérifiés (chaîne et nom : `proxy_ssl_verify on`, vérification TLS de Node,
+  `sslmode=verify-full`). PostgreSQL refuse toute connexion réseau sans TLS (`pg_hba.conf` : uniquement
+  `hostssl`). Les clés sont montées en lecture seule, une par service ; elles ne sont pas versionnées.
+  Reste en HTTP : uniquement le port 80 de nginx (redirection vers HTTPS) ; la sonde de santé de nginx
+  (`wget --no-check-certificate https://127.0.0.1/healthz`, boucle locale du conteneur, busybox ne sait
+  pas vérifier une AC) est une limite assumée. Pas de certificat client sur les liens internes (pas de
+  mTLS interne) ; AC de test non révocable, sans rotation ; les clés transitent par un volume Docker
+  lisible par root sur l'hôte. Le mTLS externe (8444) est celui des DAB. Le conteneur nginx démarre son processus maître en root avec
   quatre capacités (CHOWN, SETUID, SETGID, DAC_READ_SEARCH).
 - Derrière Docker, l'adresse cliente vue par nginx est celle de la passerelle du réseau `edge`
   (par exemple 172.28.11.1) : les limiteurs par IP regroupent donc tous les postes de l'hôte.
