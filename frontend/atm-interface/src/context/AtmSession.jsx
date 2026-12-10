@@ -65,7 +65,15 @@ export function AtmSessionProvider({ children, inactivityMs = INACTIVITY_MS }) {
 
   useEffect(() => {
     // Une activite repousse l'echeance et fait disparaitre l'avertissement sans attendre le prochain tic.
-    const onActivity = () => { touch(); setNow(lastActivity.current); bump(); };
+    // Pour input/change, le rafraichissement est differe : une mise a jour React declenchee en phase de capture
+    // serait rendue AVANT le gestionnaire onChange de l'<input> et lui ferait relire une valeur remise a zero
+    // (saisie perdue). Les autres evenements (clavier, pointeur) restent traites immediatement.
+    const onActivity = (event) => {
+      touch();
+      const refresh = () => { setNow(lastActivity.current); bump(); };
+      if (event && (event.type === 'input' || event.type === 'change')) setTimeout(refresh, 0);
+      else refresh();
+    };
     ACTIVITY_EVENTS.forEach((name) => window.addEventListener(name, onActivity, true));
     return () => ACTIVITY_EVENTS.forEach((name) => window.removeEventListener(name, onActivity, true));
   }, [touch]);
