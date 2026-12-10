@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from backend.app.models import Account, Transaction
 from backend.app.services.account_service import require_active
 from backend.app.services.audit_service import record
-from backend.app.services.withdrawal_service import debit
+from backend.app.services.withdrawal_service import debit, record_refusal
 from security.transaction_security.transaction_integrity import operation_digest
 
 
@@ -30,6 +30,25 @@ def operation_digest_for(
 
 
 def alternative(
+    db: Session, client_id: str, account_id: str, amount: Decimal,
+    idempotency_key: str, agent_id: str, supervisor_id: str,
+    cnie_checked: bool,
+) -> Transaction:
+    try:
+        return _alternative(
+            db, client_id, account_id, amount, idempotency_key,
+            agent_id, supervisor_id, cnie_checked,
+        )
+    except HTTPException as exc:
+        # Same audit as ATM refusals, marked "alternative" in the detail.
+        record_refusal(
+            db, exc, kind="alternative", account_id=account_id,
+            reference=idempotency_key, actor_id=agent_id,
+        )
+        raise
+
+
+def _alternative(
     db: Session, client_id: str, account_id: str, amount: Decimal,
     idempotency_key: str, agent_id: str, supervisor_id: str,
     cnie_checked: bool,

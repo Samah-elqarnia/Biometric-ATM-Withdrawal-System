@@ -8,9 +8,12 @@ Python/FastAPI + SQLAlchemy/PostgreSQL. L'API bancaire utilise **uniquement**
 Le backend est une livraison **fonctionnelle sur données fictives et tests**,
 pas une application publique. Depuis `v0.3-securite`, la couche de sécurité de
 l'étudiant 3 est intégrée : JWT HS256 pour le personnel (`/auth/login`),
-signature HMAC des requêtes DAB, RBAC `agent/supervisor/admin`, gabarits
+signature HMAC des requêtes DAB, RBAC `agent/supervisor/auditor/admin`, gabarits
 chiffrés AES-256-GCM avec clé versionnée, TOTP pour les retraits à risque,
-transaction signée et journal d'audit chaîné HMAC. Aucune opération protégée
+transaction signée et journal d'audit chaîné HMAC. `GET /auth/me` donne au portail
+l'utilisateur connecté et son rôle ; `POST /auth/logout` révoque le jeton (table
+`revoked_tokens`, migration `0004`). Rôles et routes : voir le tableau de
+`security/README.md` et de `docs/api.md`. Aucune opération protégée
 ne retombe sur un mode non protégé : sans clé ou sans preuve, la réponse est
 401/403/503, jamais une autorisation.
 
@@ -42,6 +45,32 @@ expiration, liaison du montant, solde, plafond, rejeu, suspension, révocation,
 mise à jour et secours. L'essai PostgreSQL de concurrence est marqué `skip`
 si `TEST_DATABASE_URL` n'est pas défini.
 
+## CORS (facultatif)
+
+Par défaut, aucun CORS : les portails sont servis sur la même origine que l'API
+(nginx, proxy Vite). `CORS_ORIGINS` (liste séparée par des virgules, jamais `*`)
+active `CORSMiddleware` pour ces origines seulement : méthodes GET/POST/PUT/DELETE,
+en-têtes `Authorization`, `Content-Type`, `X-Supervisor-Approval`, `Retry-After`
+exposé, sans cookies. Les en-têtes du DAB (`X-ATM-*`, `X-Transaction-Signature`)
+ne sont jamais autorisés : un navigateur ne signe jamais en tant que DAB.
+Un 500 inattendu (`internal_error`) revient **sans** `Access-Control-Allow-Origin`
+(`ServerErrorMiddleware` est à l'extérieur de CORS) : en développement multi-origine,
+le navigateur affiche alors une erreur CORS. Le déploiement nginx, en même origine,
+n'est pas concerné.
+
+## Derrière un proxy (nginx)
+
+Derrière nginx (ou tout proxy), lancer uvicorn avec
+`--proxy-headers --forwarded-allow-ips=<IP du proxy>` pour que `request.client.host`
+soit l'IP réelle du poste ; sinon toute l'agence partage l'IP du proxy pour le
+limiteur par IP. Ne jamais mettre `--forwarded-allow-ips='*'` : `X-Forwarded-For`
+est falsifiable par le client. Le code ne lit pas cet en-tête lui-même.
+Exemple : `uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --proxy-headers
+--forwarded-allow-ips=172.18.0.10`. Connexions du personnel : 5 échecs par compte et
+20 par IP par fenêtre ; chaque tentative réserve une unité avant Argon2 et un succès
+rembourse la sienne (les succès ne consomment donc rien, les échecs d'une IP ne sont
+jamais effacés) ; le 429 porte `Retry-After`.
+
 ## PostgreSQL (base locale fictive uniquement)
 
 Créer une base PostgreSQL locale et fournir `DATABASE_URL` (cf. `.env.example`).
@@ -54,14 +83,24 @@ python -m backend.seed
 python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
-La base est migrée par `alembic/versions/0001_initial.py` puis
-`0002_security.py` (second facteur de session, ordre d'audit). Après chaque
-enrôlement fictif, `backend.seed` place les comptes `DEMO-*` à 5000 DH et un
+La base est migrée par `alembic/versions/0001_initial.py`, puis
+`0002_security.py` (second facteur de session, ordre d'audit), puis
+`0003_client_failed_verifications.py` (compteur d'échecs biométriques par client).
+Après `CLIENT_MAX_FAILED_VERIFICATIONS` échecs (3 par défaut) depuis le dernier
+succès, `/auth/challenge` répond `429 fallback_required` avec `Retry-After` ; le
+blocage se lève `CLIENT_FAILED_WINDOW_SECONDS` (900 s) après le dernier échec, ou
+à la réactivation du compte par un superviseur ; le secours en agence reste possible.
+Après chaque enrôlement fictif, `backend.seed` place les comptes `DEMO-*` à 5000 DH et un
 plafond à 2000 DH ; il crée aussi un DAB fictif **sans aucun secret**.
 Répéter le seed réinitialise les soldes fictifs : ne jamais le lancer sur une
 base réelle. Avec `SEED_STAFF_PASSWORD` (12 caractères minimum), le seed crée
-aussi `agent1`, `supervisor1` et `admin1` avec des mots de passe hachés en
-Argon2id. Le parcours reproductible temporaire est la suite de tests HTTP
+aussi `agent1`, `supervisor1`, `auditor1` (lecture du journal d'audit) et `admin1`
+(métriques uniquement) avec des mots de passe hachés en Argon2id ; relancer le
+seed ne recrée pas un compte existant. `DEMO_INITIAL_BALANCE` (défaut `0.00`, solde **fictif**, démonstration
+uniquement) fixe le solde initial des comptes créés à l'enrôlement : avec
+`DEMO_INITIAL_BALANCE=5000.00`, il n'est plus nécessaire de relancer le seed
+après chaque enrôlement (une valeur invalide fait échouer `/enroll` en 500).
+Le parcours reproductible temporaire est la suite de tests HTTP
 (`backend/app/tests/test_security_flow.py`), pas un serveur ouvert.
 
 Pour l'essai de verrouillage de ligne sur PostgreSQL (DB jetable) :

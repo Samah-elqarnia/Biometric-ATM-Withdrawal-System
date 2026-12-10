@@ -7,7 +7,10 @@ from PIL import Image
 
 from biometrics.api import extract_fingerprint_template
 from biometrics.config import FINGERPRINT_THRESHOLD
-from biometrics.errors import InvalidImageError, InvalidTemplateError, LowImageQualityError
+from biometrics.errors import (
+    FingerprintUnreadableError, InvalidImageError, InvalidTemplateError, LowImageQualityError,
+)
+from biometrics.fingerprint.quality import assess_fingerprint_quality
 from biometrics.fingerprint.feature_extraction import (
     deserialize_fingerprint_template,
 )
@@ -79,3 +82,32 @@ def test_noisy_fingerprint_is_below_demo_threshold():
         deserialize_fingerprint_template(extract_fingerprint_template(output.getvalue())),
     )
     assert score < FINGERPRINT_THRESHOLD
+
+
+def _png(array: np.ndarray) -> bytes:
+    output = BytesIO()
+    Image.fromarray(array.astype(np.uint8), mode="L").save(output, format="PNG")
+    return output.getvalue()
+
+
+def test_smooth_gradient_without_ridges_is_unreadable():
+    """Enough contrast to pass the contrast check, but no ridge-like local variation."""
+    ramp = np.tile(np.linspace(0, 255, 128), (128, 1))
+    with pytest.raises(FingerprintUnreadableError) as raised:
+        extract_fingerprint_template(_png(ramp))
+    assert raised.value.code == "FINGERPRINT_UNREADABLE"
+
+
+def test_quality_check_rejects_a_flat_normalised_image_and_accepts_ridges():
+    with pytest.raises(FingerprintUnreadableError):
+        assess_fingerprint_quality(np.zeros((128, 128), dtype=np.float32))
+    ridges = np.sin(np.mgrid[0:128, 0:128][1] * 0.5).astype(np.float32)
+    assert assess_fingerprint_quality(ridges) >= 0.08
+
+
+def test_random_noise_is_not_rejected_known_limit():
+    """Known limit (not changed here): the check measures contrast and local gradients,
+    not ridge structure, so uniform random noise passes as readable. A ridge-orientation
+    check would be needed to refuse it; the 0.08 threshold is intentionally untouched."""
+    noise = np.random.default_rng(1).integers(0, 256, (128, 128))
+    assert extract_fingerprint_template(_png(noise))

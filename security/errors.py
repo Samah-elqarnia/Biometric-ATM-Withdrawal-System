@@ -27,6 +27,12 @@ class SecurityConfigurationError(SecurityError):
 
     code = "security_misconfigured"
     status_code = 503
+    #: E3-7: the real reason (which variable is missing) stays in the server
+    #: logs (``self.message``); the client only learns the service is unavailable.
+    public_message = "Security service is not configured"
+
+    def as_detail(self) -> dict[str, str]:
+        return {"code": self.code, "message": self.public_message}
 
 
 class AuthenticationError(SecurityError):
@@ -54,3 +60,5 @@ class IntegrityError(SecurityError):
 class RateLimitError(SecurityError):
     code = "rate_limited"
     status_code = 429
+    #: Seconds until the budget is available again (sent as ``Retry-After``).
+    retry_after: int | None = None

@@ -1,5 +1,12 @@
 # Handoff vers étudiant 3 — sécurité / confiance numérique
 
+> **État actuel (fin de phase 2)** : ce document décrit l'état du backend **avant**
+> `v0.3-securite`. Les remplacements listés ci-dessous ont été faits : `TestOnlyCipher`
+> a été supprimé au profit d'un chiffrement AES-256-GCM, le personnel s'authentifie par
+> JWT avec RBAC, le DAB par signature HMAC (via le signer `deploy/atm-signer/`), et
+> `/auth/login`, `/auth/totp/verify` et `/audit/events` existent. Le mTLS n'est pas
+> implémenté. Pour l'état courant, voir `security/README.md` et `AUDIT.md`.
+
 ## Ce qui peut être réutilisé
 
 - **Contrat biométrique** : `biometrics.api` expose les trois fonctions du

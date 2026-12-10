@@ -28,6 +28,12 @@ ATM_SIGNATURE_HEADER = "X-ATM-Signature"
 MIN_NONCE_LENGTH = 16
 MAX_NONCE_LENGTH = 128
 
+#: E3-13: one message for an unknown ATM id AND a wrong signature, so a caller
+#: cannot tell whether an ATM id exists.
+INVALID_ATM_AUTHENTICATION = "Invalid ATM authentication"
+#: Used only to spend the same HMAC work when the ATM id is unknown.
+_DUMMY_SECRET = "unknown-atm-dummy-secret-0123456789abcdef"
+
 
 def canonical_request(
     atm_id: str, timestamp: int | str, nonce: str, method: str, path: str
@@ -66,11 +72,15 @@ def verify_request(
     now: float | None = None,
     nonces: "NonceManager | None" = None,
 ) -> str:
-    """Return the authenticated ATM id or raise. Fail closed on any doubt."""
+    """Return the authenticated ATM id or raise. Fail closed on any doubt.
+
+    E3-13: every check that does not depend on the device (headers present,
+    nonce and timestamp format, clock skew) runs BEFORE the device lookup, and
+    an unknown id or a wrong signature give the same error after the same HMAC
+    work. The nonce is consumed only after a valid signature.
+    """
     if not (atm_id and timestamp and nonce and signature):
         raise AuthenticationError("Missing ATM authentication headers")
-    if secret is None:
-        raise AuthenticationError("Unknown ATM device")
     if not (MIN_NONCE_LENGTH <= len(nonce) <= MAX_NONCE_LENGTH):
         raise AuthenticationError("Malformed ATM nonce")
     try:
@@ -82,9 +92,13 @@ def verify_request(
     if abs(current - sent_at) > skew:
         raise AuthenticationError("ATM request timestamp is outside the allowed skew")
 
-    expected = sign_request(secret, atm_id, sent_at, nonce, method, path)
-    if not hmac.compare_digest(expected, signature.strip().lower()):
-        raise AuthenticationError("Invalid ATM signature")
+    known = secret is not None
+    expected = sign_request(
+        secret if known else _DUMMY_SECRET, atm_id, sent_at, nonce, method, path,
+    )
+    signature_ok = hmac.compare_digest(expected, signature.strip().lower())
+    if not (known and signature_ok):
+        raise AuthenticationError(INVALID_ATM_AUTHENTICATION)
 
     if nonces is not None:
         ttl = atm_nonce_ttl_seconds() + skew

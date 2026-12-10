@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import DateTime, String
+from sqlalchemy import DateTime, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.database.base import Base
@@ -21,3 +21,9 @@ class Client(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
+    # Per-client biometric failure counter (E2-3, migration 0003): reset on a
+    # successful verification or a supervisor reactivation.
+    failed_verifications: Mapped[int] = mapped_column(
+        Integer, default=0, server_default=text("0")
+    )
+    last_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
