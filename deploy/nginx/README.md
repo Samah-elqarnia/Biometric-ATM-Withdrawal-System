@@ -142,6 +142,34 @@ builds ne contiennent ni script ni style inline (voir verification). Autres en-t
 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy` (camera,
 micro, geolocalisation desactives), `X-Frame-Options: DENY`, COOP/CORP `same-origin`.
 
+## Listener mTLS pour les DAB (8443, R-023 / R-134)
+
+Un second bloc `server` ecoute sur `8443` (dans le conteneur) avec `ssl_verify_client on` : le
+certificat client est obligatoire et doit etre signe par `certs/client-ca.crt` (AC client de test).
+Il ne relaie **que** les quatre routes DAB (`/api/atm/auth/challenge`, `/verify`,
+`/auth/totp/verify`, `/withdrawals/authorize`, memes regles que sur 443 : POST seul, pas de query,
+meme signer) ; tout autre chemin recoit 404 JSON. Le listener 443 est inchange (pas de certificat
+client, `/api/atm/*` reste accessible comme avant). Sans certificat, ou avec un certificat d'une
+autre AC, nginx repond 400 (ou la poignee de main echoue, selon le client et la version TLS) avant
+tout routage : rien n'atteint le signer.
+
+- Compose : `127.0.0.1:${MTLS_PORT:-8444}:8443`, toujours lie a la boucle locale (pas `BIND_ADDR`).
+  Le port hote par defaut est 8444 et non 8443, car 8443 est deja le port public HTTPS du Compose.
+- Certificats : `gen-mtls-certs.sh` (appele par `gen-certs.sh`) cree, sans jamais ecraser
+  l'existant : `certs/client-ca.crt` (seul fichier monte dans nginx), puis dans `certs-client/` :
+  `client.crt/.key` (valide), `wrong-ca.crt` et `wrong-client.crt/.key` (signe par une AUTRE AC, pour
+  les essais negatifs). Cles en mode 600, ignorees par git (`*.key`, `*.crt`, `certs-client/`).
+  `FORCE=1` regenere uniquement ces six fichiers. Le certificat serveur est celui de `gen-certs.sh`.
+- Essai : `curl --cacert deploy/nginx/certs/ca.crt --cert deploy/nginx/certs-client/client.crt
+  --key deploy/nginx/certs-client/client.key -X POST -H 'Content-Type: application/json' -d '{...}'
+  https://localhost:8444/api/atm/auth/challenge`.
+- **Limite honnete** : ce sont des certificats de TEST, generes localement. Le signer reste le
+  detenteur du secret HMAC ; l'AC de test n'est ni protegee, ni revocable (pas de CRL/OCSP), pas de
+  duree de vie courte ni de renouvellement. De vrais DAB exigeraient une PKI de production (AC
+  protegee, un certificat par DAB dans un module materiel, revocation, rotation). Le certificat
+  client prouve la possession d'une cle, pas l'integrite du poste DAB. Aucun lien interne
+  (nginx -> signer -> backend) n'est en TLS.
+
 ## Redirection HTTP -> HTTPS avec un port public non standard
 
 Ports internes 80/443. `PUBLIC_HTTPS_PORT` (defaut 443) donne le port HTTPS vu par le navigateur
@@ -179,7 +207,8 @@ seedee, `DEMO_INITIAL_BALANCE=5000.00`), variables `STAFF_PASSWORD`, `FACE_ENR`,
 `FACE_VER`, `FP_VER` (PNG synthetiques de `biometrics.evaluation.experiments.generate_capture`),
 facultativement `BAD_FACE`/`BAD_FP` (autre identite). Le script demarre et supprime ses propres
 conteneurs `lot3-nginx`, `lot3-echo`, `lot3-nginx-echo` et le reseau `lot3-net` (un second nginx
-devant un amont factice qui renvoie les en-tetes recus). Ports hote : 8081, 8443, 9080, 9443.
+devant un amont factice qui renvoie les en-tetes recus). Ports hote : 8081, 8443, 9444 (mTLS), 9080, 9443. Les cas mTLS (section 6d) utilisent `certs-client/`
+(`MTLS_DIR` pour changer).
 Il affiche `[ok]`, `[FAIL]` ou `[skip]` et un bilan ; code de retour 0 si aucun echec.
 
 ## Risques residuels
@@ -189,7 +218,8 @@ Il affiche `[ok]`, `[FAIL]` ou `[skip]` et un bilan ; code de retour 0 si aucun 
   biometrie, TOTP, signature de transaction). `conf/atm-access.conf` permet de limiter par IP.
 - E3-5 corrige pour le corps : `X-ATM-Signature` couvre le SHA-256 du corps brut (pas la query,
   refusee en amont).
-- Liens internes en HTTP clair ; mTLS non implemente.
+- Liens internes en HTTP clair ; mTLS seulement sur le listener 8443 des DAB, avec une AC de test
+  (voir la section dediee) ; le listener 443 n'exige aucun certificat client.
 - Journal d'erreurs : peut contenir des query strings (voir plus haut).
 - Certificat de test, pas de HSTS, pas de limitation fine par utilisateur (limiteurs par IP, qui
   peuvent regrouper des postes derriere un meme NAT ou la passerelle Docker).

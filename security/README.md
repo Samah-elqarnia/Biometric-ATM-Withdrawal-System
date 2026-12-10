@@ -233,12 +233,18 @@ d'impact (finalité, base légale, minimisation) :
   soit l'IP réelle du poste ; sinon toute l'agence partage l'IP du proxy pour le
   limiteur par IP. Ne jamais mettre `--forwarded-allow-ips='*'` : `X-Forwarded-For`
   est falsifiable par le client. Le code ne lit pas cet en-tête lui-même.
-- TLS est terminé par nginx (`deploy/nginx/`) ; le mTLS n'est pas implémenté.
-  Le DAB s'authentifie par signature HMAC (`X-ATM-*`), calculée par le signer
+- TLS est terminé par nginx (`deploy/nginx/`). Un listener distinct (8443 dans le conteneur,
+  publié sur `127.0.0.1` seulement) exige un certificat client (mTLS) et ne relaie que les quatre
+  routes DAB vers le signer ; le listener 443 n'exige pas de certificat client. Les certificats
+  (AC client, certificat client valide, certificat d'une autre AC pour les essais négatifs) sont
+  **de test uniquement** : `deploy/nginx/gen-mtls-certs.sh`, non versionnés. De vrais DAB
+  demanderaient une PKI de production (AC protégée, certificat par DAB, révocation, rotation) ;
+  ici rien de tel n'est fourni. Le mTLS s'ajoute à la signature HMAC, il ne la remplace pas : le
+  DAB s'authentifie par signature HMAC (`X-ATM-*`), calculée par le signer
   (`deploy/atm-signer/`) qui détient le secret. Les liens internes nginx, signer
   et backend sont en HTTP. `scripts/generate_test_certs.sh` produit des
   certificats de démonstration locaux ; le certificat client qu'il génère n'est
-  utilisé nulle part.
+  utilisé nulle part (celui du mTLS vient de `gen-mtls-certs.sh`).
 - Les seuils biometrics restent des valeurs de démonstration : la sécurité
   applicative ne compense pas un détecteur non réel (voir
   `docs/security_handoff.md`).
