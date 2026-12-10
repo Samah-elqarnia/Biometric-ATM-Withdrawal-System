@@ -28,7 +28,7 @@ def test_admin_gets_the_status(secure):
     assert set(body["thresholds"]) == {"face", "fingerprint", "fusion", "fusion_weight"}
     assert all(isinstance(v, float) for v in body["thresholds"].values())
     assert set(body["rate_limits"]) >= {"login_max_attempts", "login_window_seconds"}
-    assert body["features"] == {"ENABLE_IDENTIFICATION": False}
+    assert body["features"] == {"ENABLE_IDENTIFICATION": False, "FACE_DETECTION": "off"}
     assert body["database"] == "ok"
     assert body["counts"] == {"active_clients": 0, "active_templates": 0}
 
@@ -38,6 +38,16 @@ def test_feature_flag_is_read_from_the_environment(secure, monkeypatch):
     http = secure["http"]
     body = http.get("/admin/status", headers=_login(http, USERS[Role.ADMIN])).json()
     assert body["features"]["ENABLE_IDENTIFICATION"] is True
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("required", "required"), (" Required ", "required"), ("off", "off"), ("maybe", "invalid"),
+])
+def test_face_detection_mode_is_exposed_read_only(secure, monkeypatch, value, expected):
+    monkeypatch.setenv("FACE_DETECTION", value)
+    http = secure["http"]
+    body = http.get("/admin/status", headers=_login(http, USERS[Role.ADMIN])).json()
+    assert body["features"]["FACE_DETECTION"] == expected
 
 
 @pytest.mark.parametrize("role", [Role.AGENT, Role.SUPERVISOR, Role.AUDITOR])

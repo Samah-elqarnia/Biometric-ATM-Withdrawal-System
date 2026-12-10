@@ -92,8 +92,8 @@ Conformes (VÉRIFIÉ) :
 
 | # | Fichier:ligne | Problème et preuve | Gravité | Effort | Décision | Statut |
 |---|---|---|---|---|---|---|
-| E1-1 | `face/feature_extraction.py:14`, `face/detection.py:9-15` | Pas d'ArcFace ni de FaceNet : l'« embedding » est l'image sous-échantillonnée en 32×32. Le détecteur ne rejette rien en pratique (VÉRIFIÉ : 0 rejet sur 300 essais, et du **bruit aléatoire** produit un gabarit). C'est reconnu dans `README.md:4-8`. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
-| E1-2 | `errors.py` | Aucune erreur « plusieurs visages », alors que §3.4 demande de « rejeter zéro ou plusieurs visages ». VÉRIFIÉ : une image à deux formes n'est rejetée que pour flou. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
+| E1-1 | `face/feature_extraction.py:14`, `face/detection.py:9-15` | Pas d'ArcFace ni de FaceNet : l'« embedding » est l'image sous-échantillonnée en 32×32. Le détecteur ne rejette rien en pratique (VÉRIFIÉ : 0 rejet sur 300 essais, et du **bruit aléatoire** produit un gabarit). C'est reconnu dans `README.md:4-8`. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 | ✅ partiellement, lot L1 (S-050/R-037) : le descripteur n'est plus l'image 32×32 mais un histogramme LBP uniforme 8×8 (3776 valeurs, test de non-réversibilité) ; pas d'ArcFace/FaceNet (licences non commerciales, somme de contrôle invérifiable ici, données = textures) ; détection de visage opt-in (R-057) ; le bruit aléatoire reste accepté par le contrôle visage sans détection |
+| E1-2 | `errors.py` | Aucune erreur « plusieurs visages », alors que §3.4 demande de « rejeter zéro ou plusieurs visages ». VÉRIFIÉ : une image à deux formes n'est rejetée que pour flou. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 | ✅ lot L1 : `MultipleFacesError` (`MULTIPLE_FACES`, 422) levée par `detect_faces` (cascade Haar OpenCV), **opt-in** (`FACE_DETECTION=required`, défaut `off`) car les données de démonstration sont des textures sans visage ; tests sur photos publiques réelles |
 | E1-3 | `fingerprint/feature_extraction.py:15-23`, `fingerprint/preprocessing.py:8-20` | Pas de minuties, pas de débruitage ni d'amélioration des crêtes (LU, reconnu dans `README.md:39-41`). | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 (au minimum, à déclarer « non réalisé » dans la matrice) | ⏳ reste à faire, non touché |
 | E1-4 | `evaluation/results/metrics.json:87` et `:604` | Les clés `face` et `fingerprint` sont des restes d'un ancien protocole (Olivetti/SOCOFing, seuil 0,75). VÉRIFIÉ en relançant `experiments` : `extra keys in committed: {'face','fingerprint'}`. | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ isolé par l'étudiant 4 (baaed79) sous `legacy_single_modality_olivetti_socofing`, non servi par `GET /metrics`, à valider par l'étudiant 1 |
 | E1-5 | `evaluation/results/rapport_resultats.md`, `face_roc.json`, `fingerprint_roc.json` | Fichiers obsolètes. Le rapport renvoie vers des PNG absents et parle d'un seuil de 0,75 et de l'absence de séparation validation/test, ce qui contredit `docs/rapport/01_pipeline_evaluation/README.md:36-46`. | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ marqué obsolète par l'étudiant 4 (113b975), à valider par l'étudiant 1 ; `metrics.json` non touché (E1-4 ouvert) |
@@ -251,8 +251,8 @@ contrôle sensible au temps (« Retry-After: 2 » après une rafale).
   sont pas couverts côté navigateur.
 
 **Reste ouvert côté biométrie** (non traité à ce stade de la branche) : R-036, R-037, R-039, R-040
-(état de l'audit ; R-039 et R-040 traités ensuite au lot L2 : bruit aléatoire désormais refusé), R-057 (zéro ou plusieurs visages), S-014
-(évaluation sur données synthétiques) et S-050.
+(état de l'audit ; R-039 et R-040 traités ensuite au lot L2 : bruit aléatoire désormais refusé ; R-036, R-037, R-057 et S-050 traités
+au lot L1 : voir les annotations ci-dessous), S-014 (évaluation sur données synthétiques).
 
 **Défauts ouverts** : voir le tableau de la section 6. Aucun ne bloque la démonstration.
 Aucune conformité à la loi 09-08 ni autorisation de la CNDP n'est revendiquée.
@@ -297,7 +297,7 @@ relancées. Le statut indique ce qui reste vrai après correction.
 | S-042, R-078, R-085 (suppression d'un client) | `DELETE /clients/{id}` (superviseur) : gabarits, lien pseudonyme et secret TOTP supprimés ; identité civile anonymisée ; ligne conservée (statut `deleted`) pour l'intégrité du journal ; atomique, idempotent ; événement `client_deleted` sans donnée personnelle ; bouton avec confirmation dans le portail ; test d'intégration activé | b35ecb9, 1ba9daa, eb35cd1 | Conforme côté code ; la rectification de l'identité civile n'existe toujours pas ; aucune migration |
 | R-105 (limitation) | 3 échecs TOTP sur une session : session bloquée, 429 `fallback_required` avec `Retry-After`, client orienté vers l'agence (même fenêtre que 3 refus biométriques), événement `totp_session_locked` ; limite 5 par minute inchangée | 6badb33, 906743a | Partiel : la limite de connexion du personnel reste à 5 échecs |
 | R-040 (qualité empreinte) | Tests du refus `FingerprintUnreadableError` (dégradé lisse sans crêtes) | e681407 | Traité au lot L2 : contrôle qualité fondé sur les crêtes (cohérence d'orientation, énergie de bande) ; bruit aléatoire et dégradés refusés (initialement : bruit accepté) |
-| R-059 (tests visage et fusion) | Visage différent sous le seuil ; seuils exacts de `make_decision` | 8fce1da | Partiel : pas de test « zéro ou plusieurs visages », la détection n'existe pas (R-057 ouvert) |
+| R-059 (tests visage et fusion) | Visage différent sous le seuil ; seuils exacts de `make_decision` | 8fce1da | Traité au lot L1 : `biometrics/tests/test_face_detection.py` (0 visage, 2 visages, 1 visage, sur photos publiques scikit-image) ; la détection est opt-in (`FACE_DETECTION=required`) |
 | R-049 (pas d'appariement artificiel) | Avertissement en tête et à l'exécution de `real_dataset_demo.py`, note dans `biometrics/README.md` | 4d28c32 | Conforme : script conservé, signalé comme hors évaluation |
 | S-064 (métriques) | Clés Olivetti/SOCOFing isolées sous `legacy_single_modality_olivetti_socofing`, non servies par `GET /metrics` | baaed79 | Partiel : les taux restent nuls sur données synthétiques (S-014) |
 | R-095 (état technique pour l'administrateur) | `GET /admin/status` (permission `VIEW_CONFIG`, rôle `admin` seulement) : version, seuils, limites de débit, drapeaux ; lecture seule, sans secret ; test de dérive RBAC | branche exigences-completes | Conforme côté code ; aucune migration |
@@ -309,7 +309,7 @@ relancées. Le statut indique ce qui reste vrai après correction.
 | R-161 (tests de bout en bout) | Projet Playwright `e2e/` : 8 tests sur la pile Compose, captures `docs/captures/e2e_*.png` | branche exigences-completes | Partiel : hors CI, retrait avec TOTP et expiration de session non couverts |
 | P2-014 (react-router) | `react-router-dom` 7.18.7 dans les deux frontends ; tests portail 163 et DAB 224 relancés | branche exigences-completes | Conforme ; voir P2-014 |
 | Saisie dans le DAB (`AtmSession`) | Les événements `input` et `change` rafraîchissent l'inactivité après le gestionnaire de l'`<input>` (mise à jour différée) | branche exigences-completes | Corrigé ; révélé par les tests e2e |
-| R-036, R-037, R-039, R-040, R-057, S-014, S-050 (visage, empreinte, évaluation) | Non traités à ce stade de la branche | — | **Ouvert** à l'audit (R-039/R-040 traités au lot L2 ; biométrie synthétique ; pas de détection de plusieurs visages) |
+| R-036, R-037, R-039, R-040, R-057, S-014, S-050 (visage, empreinte, évaluation) | Non traités à ce stade de la branche | — | **Ouvert** à l'audit (R-039/R-040 traités au lot L2 ; R-036/R-037/R-057/S-050 traités au lot L1 : détection Haar opt-in, descripteur LBP+HOG non réversible `face-lbphog-v1`, ré-enrôlement obligatoire ; biométrie synthétique) |
 
 ## Découvertes phase 2
 

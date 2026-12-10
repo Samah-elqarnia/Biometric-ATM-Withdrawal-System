@@ -151,7 +151,7 @@ et `deploy/atm-signer/signer.test.js` (Node).
 | `GET /audit/integrity` | — | `{valid,checked,broken_event_id,reason}` ; 503 `security_misconfigured` sans `AUDIT_HMAC_KEY` | **auditeur** |
 | `GET /metrics` | — | évaluation synthétique hors production | admin, `ENABLE_EVALUATION_METRICS=1` |
 | `POST /identify` | multipart: `face_image,fingerprint_image` (comme `/verify`, sans `client_id`) | 200 `{pseudonym,score}` (pseudonyme `subject_id` et score fusionné, rien d'autre, jamais de liste) ; 404 `no_match` si aucun gabarit actif n'atteint les seuils existants (visage, empreinte, fusion), quel que soit le nombre de candidats ; 429 `rate_limited` + `Retry-After` (5/min par utilisateur) ; **désactivée par défaut** : sans `ENABLE_IDENTIFICATION=1` toute requête reçoit 404 `not_found` « Route not found » (avant l'authentification, comme un chemin inconnu) ; jamais relayée côté DAB (`/api/atm/identify` : 404) ; audit `identify_attempt` / `identify_match` sans donnée personnelle ni biométrique ; risque : voir `security/README.md` | **superviseur** |
-| `GET /admin/status` | — | état technique en lecture seule : `{version,thresholds{face,fingerprint,fusion,fusion_weight},rate_limits{login_max_attempts,login_window_seconds},features{ENABLE_IDENTIFICATION},database("ok"/"ko"),counts{active_clients,active_templates}}` ; ni secret, ni donnée personnelle, ni identifiant ; non relayé côté DAB | admin |
+| `GET /admin/status` | — | état technique en lecture seule : `{version,thresholds{face,fingerprint,fusion,fusion_weight},rate_limits{login_max_attempts,login_window_seconds},features{ENABLE_IDENTIFICATION,FACE_DETECTION("off"/"required"/"invalid")},database("ok"/"ko"),counts{active_clients,active_templates}}` ; ni secret, ni donnée personnelle, ni identifiant ; non relayé côté DAB | admin |
 
 `totp_uri` n'est renvoyé **qu'une fois**, à l'enrôlement ; le secret est stocké
 chiffré (AES-256-GCM, enveloppe `BTM1`) et n'est jamais relu en clair par une
@@ -259,6 +259,10 @@ Toutes les erreurs ont **une seule forme** (`backend/app/errors.py`) :
   `HTTPValidationError` y est ajusté (`errors.py`) pour décrire cette forme réelle
   des 422 (`detail` objet, `errors` sans `input` ni `ctx`).
 
+Les codes `FACE_NOT_DETECTED` et `MULTIPLE_FACES` (`FACE_DETECTION=required`, défaut `off`) sortent
+du module biométrique avec le même format `{"detail":{"code","message"}}` ; `docs/openapi.json` ne les
+énumère pas (corps d'erreur non typés), il n'a donc pas changé.
+
 Codes renvoyés. La plupart sont en `snake_case` ; certains sont en **MAJUSCULES**
 (`INVALID_IMAGE`, `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY`…) parce qu'ils viennent
 tels quels du module biométrique (étudiant 1) ou du chiffrement : ils ne sont pas
@@ -267,7 +271,7 @@ renommés, le frontend doit les comparer tels quels.
 | Origine | Codes |
 |---|---|
 | Sécurité (étudiant 3, inchangés) | `authentication_failed` (401), `authorization_failed` (403), `replay_detected` (409), `integrity_failure` (422), `rate_limited` (429, aussi `/identify`), `security_misconfigured` (503, message toujours « Security service is not configured » : la variable manquante n'est écrite que dans les journaux du serveur, E3-7), `security_error` (400), `totp_required` (403), `TEMPLATE_INTEGRITY`, `SECRET_INTEGRITY` (422) |
-| Biométrie (étudiant 1, inchangés) | `MODEL_ERROR`, `INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE` (422) |
+| Biométrie (étudiant 1, inchangés) | `MODEL_ERROR`, `INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `MULTIPLE_FACES` (L1 : ces deux-là seulement si `FACE_DETECTION=required`), `FINGERPRINT_UNREADABLE`, `INVALID_TEMPLATE` (422) |
 | Clients et enrôlement | `client_not_found` (404), `client_not_active` (403), `consent_required`, `cnie_required` (422), `cnie_already_enrolled` (409), `image_too_large` (413), `empty_image` (422), `server_misconfigured` (500, `DEMO_INITIAL_BALANCE` ou `CLIENT_*` invalide ; message générique « Server misconfiguration », la variable n'est nommée que dans le journal du serveur) |
 | Comptes et gabarits | `account_not_found`, `template_not_found` (404), `account_not_active`, `no_active_template` (403), `client_revoked` (409) |
 | Défi, session, DAB | `fallback_required` (429, avec `Retry-After`), `challenge_not_found`, `session_not_found` (404), `atm_not_active`, `challenge_binding_mismatch`, `totp_not_enrolled` (403), `challenge_used_or_expired`, `session_used_or_expired` (409) |
@@ -279,7 +283,7 @@ renommés, le frontend doit les comparer tels quels.
 
 - Au plus `CLIENT_MAX_FAILED_VERIFICATIONS` (3) échecs biométriques par **client**,
   tous défis confondus, depuis le dernier succès. Une erreur de capture
-  (`INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `FINGERPRINT_UNREADABLE`)
+  (`INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`, `MULTIPLE_FACES`, `FINGERPRINT_UNREADABLE`)
   compte comme un échec ; une erreur côté serveur (`TEMPLATE_INTEGRITY`,
   `SECRET_INTEGRITY`, `MODEL_ERROR`, 5xx…) ne compte pas. Un succès remet le compteur à zéro.
 - Le seuil atteint : le défi en cours passe à `blocked`, puis `/auth/challenge` (et

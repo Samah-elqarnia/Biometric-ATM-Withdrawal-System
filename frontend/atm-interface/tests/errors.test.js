@@ -14,7 +14,7 @@ const REAL_CODES = [
   'client_not_found', 'client_not_active', 'account_not_active', 'account_not_found', 'no_active_template',
   'challenge_not_found', 'challenge_binding_mismatch', 'crypto_unavailable', 'challenge_used_or_expired', 'session_not_found',
   'session_used_or_expired', 'transaction_binding_mismatch',
-  'INVALID_IMAGE', 'LOW_IMAGE_QUALITY', 'FACE_NOT_DETECTED', 'FINGERPRINT_UNREADABLE',
+  'INVALID_IMAGE', 'LOW_IMAGE_QUALITY', 'FACE_NOT_DETECTED', 'MULTIPLE_FACES', 'FINGERPRINT_UNREADABLE',
   'image_too_large', 'payload_too_large', 'empty_image',
   'TEMPLATE_INTEGRITY', 'SECRET_INTEGRITY', 'MODEL_ERROR', 'INVALID_TEMPLATE',
   'totp_not_enrolled', 'totp_required', 'replay_detected',
@@ -34,6 +34,7 @@ describe('textes par code', () => {
     expect(errorText(E('INVALID_IMAGE'))).toMatch(/Image invalide/);
     expect(errorText(E('LOW_IMAGE_QUALITY'))).toMatch(/Qualité/);
     expect(errorText(E('FACE_NOT_DETECTED'))).toMatch(/visage.*exploitable/);
+    expect(errorText(E('MULTIPLE_FACES'))).toMatch(/Plusieurs visages/);
     expect(errorText(E('FINGERPRINT_UNREADABLE'))).toMatch(/Empreinte/);
   });
 

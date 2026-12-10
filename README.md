@@ -22,7 +22,7 @@ seuils restent des démonstrateurs, sans contrôle de vivacité.
 ## Démarrage avec Docker Compose
 
 Démonstration locale **entièrement fictive** : clients, comptes, soldes et retraits sont
-inventés, la biométrie est **synthétique** (descripteurs de pixels, aucun modèle appris ; la
+inventés, la biométrie est **synthétique** (descripteur LBP+HOG, aucun modèle appris ; la
 pile ne télécharge aucun jeu de données), les certificats sont des **certificats de test**.
 `scripts/download_datasets.py` peut télécharger Olivetti et SOCOFing pour les expériences de
 l'étudiant 1 (hors pile Compose), et `biometrics/evaluation/results/metrics.json` contient
@@ -218,8 +218,9 @@ une seule fois au démarrage.
 - Limites déclarées : biométrie **synthétique** (aucun modèle appris, aucune donnée réelle) ; PKI de
   **test** seulement (pas de révocation, pas de rotation, pas de PKI de production) ; pas de mTLS
   interne ; la chaîne de requête du DAB n'est pas signée ; l'IP cliente vue par le backend est celle de la
-  passerelle Docker (et celle du signer pour les routes DAB). Les points biométriques R-036, R-037,
-  R-039, R-040, R-057, S-014 et S-050 restent ouverts (voir `AUDIT.md`).
+  passerelle Docker (et celle du signer pour les routes DAB). Le point biométrique S-014
+  reste ouvert ; R-036, R-037, R-057 et S-050 sont traités au lot L1 (détection de visage opt-in,
+  descripteur LBP+HOG ; voir `AUDIT.md` et `biometrics/README.md`).
 - Ajouts de la branche `feature/exigences-completes` : `GET /admin/status` (rôle `admin`, R-095),
   signature du corps du DAB par `X-ATM-Signature` (E3-5), nonces et limiteurs persistants (migration
   `0005`), `POST /identify` (désactivée par défaut, superviseur, S-039 / R-081), listener mTLS

@@ -1,6 +1,6 @@
 {
   "status": "synthetic_demonstration",
-  "executed_at": "2026-12-10T02:57:07+00:00",
+  "executed_at": "2026-12-10T04:12:11+00:00",
   "model_version": "demo-v1",
   "dataset": {
     "type": "synthetic-demo",
@@ -37,16 +37,16 @@
       0.9
     ],
     "weight": 0.5,
-    "face": 0.7879,
+    "face": 0.9781,
     "fingerprint": 0.9072,
-    "fusion": 0.8284
+    "fusion": 0.9378
   },
   "test_results": {
     "face": {
       "far": 0.0,
       "frr": 0.0,
       "eer": 0.0,
-      "threshold": 0.7879
+      "threshold": 0.9781
     },
     "fingerprint": {
       "far": 0.013333333333333334,
@@ -58,8 +58,8 @@
       "far": 0.0,
       "frr": 0.0,
       "eer": 0.0,
-      "threshold": 0.8284,
-      "face_threshold": 0.7879,
+      "threshold": 0.9378,
+      "face_threshold": 0.9781,
       "fingerprint_threshold": 0.9072
     }
   },
@@ -75,13 +75,13 @@
   ],
   "limitations": [
     "Synthetic textures cannot establish accuracy on real people.",
-    "Face uses pixel descriptors (no detection, no ArcFace). Fingerprint uses a median filter, Gabor ridge enhancement and orientation-field descriptors, not minutiae; its synthetic captures are oriented sinusoidal ridge fields.",
+    "Face uses a uniform-LBP + HOG histogram descriptor (no ArcFace; detection is opt-in and not exercised by the synthetic textures). Fingerprint uses a median filter, Gabor ridge enhancement and orientation-field descriptors, not minutiae; its synthetic captures are oriented sinusoidal ridge fields.",
     "No liveness protection (photo/video/fake finger) or population bias study."
   ],
   "configured_demo_thresholds_at_run": {
-    "face": 0.7879,
+    "face": 0.9781,
     "fingerprint": 0.9072,
-    "fusion": 0.8284,
+    "fusion": 0.9378,
     "weight": 0.5
   },
   "legacy_single_modality_olivetti_socofing": {
