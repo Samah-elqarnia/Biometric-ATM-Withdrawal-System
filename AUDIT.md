@@ -99,7 +99,7 @@ Conformes (VÉRIFIÉ) :
 | E1-5 | `evaluation/results/rapport_resultats.md`, `face_roc.json`, `fingerprint_roc.json` | Fichiers obsolètes. Le rapport renvoie vers des PNG absents et parle d'un seuil de 0,75 et de l'absence de séparation validation/test, ce qui contredit `docs/rapport/01_pipeline_evaluation/README.md:36-46`. | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ marqué obsolète par l'étudiant 4 (113b975), à valider par l'étudiant 1 ; `metrics.json` non touché (E1-4 ouvert) |
 | E1-6 | `scripts/run_experiments.py:27, 223-237` | Le script écrase `metrics.json` dans un autre format, ce qui ferait échouer `test_evaluation.py:33-40`. Le README le recommande pourtant (`README.md:76`). (LU) | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ corrigé par l'étudiant 4 (a7887ca), à valider par l'étudiant 1 |
 | E1-7 | `images/README.md:21-28`, `images/pairs.csv` | Les visages Olivetti sont associés aux empreintes SOCOFing. §3.1 interdit ce type d'association pour l'évaluation : il faut préciser « démonstration fonctionnelle uniquement, jamais pour FAR/FRR ». | IMPORTANT | FACILE | À RENVOYER à l'étudiant 1 | ✅ documenté par l'étudiant 4 (5dff530), à valider par l'étudiant 1 |
-| E1-8 | `evaluation/experiments.py:79-95` | Évaluation uniquement sur textures synthétiques, d'où FAR = FRR = EER = 0. C'est déclaré (`status: synthetic_demonstration`), mais il faut en parler au rapport. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 (texte du rapport) | ⏳ reste à faire, non touché |
+| E1-8 | `evaluation/experiments.py:79-95` | Évaluation uniquement sur textures synthétiques, d'où des taux nuls ou quasi nuls (empreinte : FAR 1,33 %, EER 0,67 %). C'est déclaré (`status: synthetic_demonstration`), mais il faut en parler au rapport. | IMPORTANT | DIFFICILE | À RENVOYER à l'étudiant 1 (texte du rapport) | ⏳ reste à faire, non touché |
 | E1-9 | `config.py:1-13` | Pas de chemin de modèle (`FACE_MODEL_PATH`…), alors que §3.4 en demande. | MINEUR | FACILE | À RENVOYER à l'étudiant 1 | ⏳ reste à faire, non touché |
 | E1-10 | `README.md:74`, rapport `:81-82` | `python biometrics/examples/demo.py` échoue avec `ModuleNotFoundError: biometrics` si on n'a pas fait `pip install -e .` (VÉRIFIÉ). | MINEUR | FACILE | À RENVOYER à l'étudiant 1 | ✅ documenté par l'étudiant 4 (a7887ca, `biometrics/README.md`), à valider par l'étudiant 1 |
 | E1-11 | `examples/demo.py:26-36` | La démo vérifie avec les mêmes images que l'enrôlement (scores de 1,0) et ne montre aucun imposteur. | MINEUR | FACILE | À RENVOYER à l'étudiant 1 | ✅ corrigé par l'étudiant 4 (bdc3fc3), à valider par l'étudiant 1 |
@@ -237,7 +237,7 @@ contrôle sensible au temps (« Retry-After: 2 » après une rafale).
 - l'adresse cliente vue par le backend est celle de la **passerelle Docker** du réseau `edge` (par
   exemple 172.28.11.1), pas celle du poste ; pour les quatre routes DAB, c'est l'adresse du signer
   (P2-012). Les limiteurs par IP regroupent donc les postes ;
-- biométrie **synthétique** : aucun modèle appris, aucun contrôle de vivacité, FAR = FRR = EER = 0 sur
+- biométrie **synthétique** : aucun modèle appris, aucun contrôle de vivacité, FAR/FRR/EER nuls sur le visage et la fusion, FAR 1,33 % pour l'empreinte, sur
   données synthétiques, aucune donnée réelle ;
 - **PKI de test seulement** : AC locales, pas de révocation (ni CRL ni OCSP), pas de rotation, clés
   sur un volume lisible par root ; pas de PKI de production ;

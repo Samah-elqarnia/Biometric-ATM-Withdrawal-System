@@ -256,7 +256,7 @@ d'impact (finalité, base légale, minimisation) :
   de nginx (redirection) reste en HTTP. `scripts/generate_test_certs.sh` produit des
   certificats de démonstration locaux ; le certificat client qu'il génère n'est
   utilisé nulle part (celui du mTLS vient de `gen-mtls-certs.sh`).
-- Biométrie **synthétique** (aucun modèle appris, aucune donnée réelle, FAR = FRR = EER = 0 sur
+- Biométrie **synthétique** (aucun modèle appris, aucune donnée réelle, FAR/FRR/EER nuls sur le visage et la fusion, FAR 1,33 % pour l'empreinte, sur
   données synthétiques) ; PKI de **test** seulement (pas de révocation ni de rotation) ; pas de mTLS
   interne ; la chaîne de requête du DAB n'est pas signée (refusée en amont). Les points biométriques
   S-014 reste ouvert ; R-036, R-037, R-057 et S-050 sont traités au lot L1 (voir `AUDIT.md`).
