@@ -148,6 +148,35 @@ deploy/compose-smoke.sh
 deploy/nginx/test_routing.sh
 ```
 
+### Tests de bout en bout (e2e)
+
+Projet Playwright (Chromium headless) dans `e2e/`, hors CI par défaut. Il pilote le portail agence et
+le DAB sur la **pile Compose réelle** (HTTPS) pour 6 scénarios : connexion agent, création de client
+avec consentement, enrôlement visage + empreinte, retrait DAB réussi, échec biométrique puis
+« Rendez-vous à l'agence » (et secours avec approbation du superviseur), révocation / suppression par
+le superviseur. Données fictives, captures synthétiques (`deploy/make-demo-fixtures.py`).
+
+Prérequis : pile démarrée et saine (`deploy/gen-env.sh`, `docker compose up -d --build`, pile neuve de
+préférence), Node 20+, et un Python avec numpy et Pillow important le dépôt (`.venv` du dépôt, sinon
+`E2E_PYTHON=python3`). Les comptes fictifs (`agent1`, `supervisor1`) partagent le mot de passe de
+`SEED_STAFF_PASSWORD`, lu à l'exécution dans `.env` (ou dans `E2E_STAFF_PASSWORD`) : il n'est ni
+affiché ni écrit.
+
+```bash
+cd e2e
+npm ci                          # Playwright 1.65.2 exact (licence Apache-2.0)
+npx playwright install chromium # navigateur, hors dépôt (~/.cache/ms-playwright)
+npx playwright test             # 8 tests, environ 15 s
+```
+
+Variables : `E2E_BASE_URL` (défaut `https://<PUBLIC_HOST>:<PUBLIC_HTTPS_PORT>` lus dans `.env`),
+`E2E_ENV_FILE`, `E2E_STAFF_PASSWORD`, `E2E_PYTHON`, `E2E_SHOT_DIR` (défaut `docs/captures/`, une
+capture `e2e_*.png` par étape clé). Limites : le certificat de TEST n'est pas approuvé par Chromium
+(`ignoreHTTPSErrors`, pile locale uniquement) ; les tests créent des clients `E2E-...` et débitent leurs
+comptes fictifs (à lancer sur une base jetable) ; la liste des clients est parcourue page par page
+(20 par page) pour retrouver la fiche ; le retrait avec TOTP, l'audit et l'expiration de session ne
+sont pas couverts côté navigateur.
+
 ### Journaux, arrêt et réinitialisation
 
 ```bash
