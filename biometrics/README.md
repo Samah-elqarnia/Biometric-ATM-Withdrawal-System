@@ -117,10 +117,30 @@ FAR/FRR mesurent la décision réelle à trois seuils ; EER est calculé au
 croisement FAR=FRR de la ROC du jeu test, pas au seuil d'exploitation. La
 ROC fusion garde les seuils des deux modalités fixes.
 
-Sur ce seul jeu synthétique, l'exécution versionnée donne 0/300 essais
-imposteurs acceptés et 0/40 essais authentiques refusés au seuil choisi
-(FAR=FRR=EER=0 pour chaque modalité et la décision complète). **Cela ne
+Sur ce seul jeu synthétique, l'exécution versionnée donne, au seuil choisi,
+0/40 essais authentiques refusés pour chaque modalité et pour la décision complète ;
+0/300 imposteurs acceptés pour le visage et la fusion, mais 4/300 pour l'empreinte
+(FAR 1,33 %, EER 0,67 %). **Cela ne
 permet aucune conclusion sur les faux acceptés/rejetés chez des humains.**
+
+### Scénario additif `degraded_conditions` (L3)
+
+Inclus par défaut dans le même appel (`--skip-degraded` pour l'omettre ; il ne modifie
+ni `test_results`, ni les seuils, ni les ROC). Sur les identités du split test, seules les
+captures **probe** sont dégradées (enrôlement intact, mêmes tirages d'imposteurs que le
+protocole, graine de dégradation 2027) : visage = bruit gaussien (sigma 10/25/50/80),
+flou (rayon 1/2/3/4 px), occlusion rectangulaire (10/25/40 % de l'aire, 2:1, centrée,
+bord haut ligne 64) ; empreinte = bruit (10/25/50/80) et contraste réduit (x0,5/0,25/0,1/0,05) ;
+fusion avec une modalité dégradée, ou bruit sur les deux. Seuils : ceux du protocole
+(= `config.py`), non recalibrés. Les probes refusées par le contrôle qualité sont comptées
+(`fta_rate`, `quality_rejection_reasons`) ; `frr` porte sur les probes acquises,
+`frr_including_fta` compte les refus qualité comme des rejets. Données synthétiques.
+Ces résultats ne sont pas exposés par `GET /metrics` (filtrés).
+
+La commande ne régénère pas la clé `legacy_single_modality_olivetti_socofing` : après un
+nouveau calcul, la refusionner à l'identique dans `metrics.json`. Les SVG contiennent des
+identifiants matplotlib aléatoires (différences d'octets sans changement de données) :
+comparer les JSON.
 
 Pour évaluer des images réelles *uniquement si elles sont consenties,
 appariées et gardées hors Git* :
