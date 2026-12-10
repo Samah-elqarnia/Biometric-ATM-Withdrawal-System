@@ -85,7 +85,7 @@ Légende :
 Conformes (VÉRIFIÉ) :
 - **API** : les 3 fonctions publiques ont les bonnes signatures (`api.py:16-61`). `verify_biometrics` renvoie `face_score`, `fingerprint_score`, `final_score` et `decision`.
 - **Règle des trois seuils** (`fusion/decision.py:16-20`) : avec visage 0,99 et empreinte 0,90, le score final vaut 0,945 (supérieur à Tf), et la décision est pourtant **rejected**.
-- **Seuils** : `config.py` (w = 0,5, Tv = 0,7879, Te = 0,9784, Tf = 0,8657) correspond à `metrics.json`, et l'évaluation relancée retrouve ces valeurs.
+- **Seuils** : `config.py` (w = 0,5, Tv = 0,7879, Te = 0,9072, Tf = 0,8284 depuis le lot L2 empreinte ; valeurs initiales de l'audit : Te = 0,9784, Tf = 0,8657) correspond à `metrics.json`, et l'évaluation relancée retrouve ces valeurs.
 - **Erreurs normalisées** : `INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FINGERPRINT_UNREADABLE` et `INVALID_TEMPLATE` sont bien levées.
 - **Évaluation** : FAR, FRR et EER calculés pour le visage seul, l'empreinte seule et la fusion, avec des identités séparées.
 - **README et données** : le README est honnête sur les limites, et aucune image ni aucun modèle n'est suivi par Git.
@@ -251,7 +251,7 @@ contrôle sensible au temps (« Retry-After: 2 » après une rafale).
   sont pas couverts côté navigateur.
 
 **Reste ouvert côté biométrie** (non traité à ce stade de la branche) : R-036, R-037, R-039, R-040
-(un bruit aléatoire est encore accepté comme empreinte), R-057 (zéro ou plusieurs visages), S-014
+(état de l'audit ; R-039 et R-040 traités ensuite au lot L2 : bruit aléatoire désormais refusé), R-057 (zéro ou plusieurs visages), S-014
 (évaluation sur données synthétiques) et S-050.
 
 **Défauts ouverts** : voir le tableau de la section 6. Aucun ne bloque la démonstration.
@@ -296,7 +296,7 @@ relancées. Le statut indique ce qui reste vrai après correction.
 |---|---|---|---|
 | S-042, R-078, R-085 (suppression d'un client) | `DELETE /clients/{id}` (superviseur) : gabarits, lien pseudonyme et secret TOTP supprimés ; identité civile anonymisée ; ligne conservée (statut `deleted`) pour l'intégrité du journal ; atomique, idempotent ; événement `client_deleted` sans donnée personnelle ; bouton avec confirmation dans le portail ; test d'intégration activé | b35ecb9, 1ba9daa, eb35cd1 | Conforme côté code ; la rectification de l'identité civile n'existe toujours pas ; aucune migration |
 | R-105 (limitation) | 3 échecs TOTP sur une session : session bloquée, 429 `fallback_required` avec `Retry-After`, client orienté vers l'agence (même fenêtre que 3 refus biométriques), événement `totp_session_locked` ; limite 5 par minute inchangée | 6badb33, 906743a | Partiel : la limite de connexion du personnel reste à 5 échecs |
-| R-040 (qualité empreinte) | Tests du refus `FingerprintUnreadableError` (dégradé lisse sans crêtes) | e681407 | Partiel : un bruit aléatoire est toujours accepté (limite connue, seuil non modifié) |
+| R-040 (qualité empreinte) | Tests du refus `FingerprintUnreadableError` (dégradé lisse sans crêtes) | e681407 | Traité au lot L2 : contrôle qualité fondé sur les crêtes (cohérence d'orientation, énergie de bande) ; bruit aléatoire et dégradés refusés (initialement : bruit accepté) |
 | R-059 (tests visage et fusion) | Visage différent sous le seuil ; seuils exacts de `make_decision` | 8fce1da | Partiel : pas de test « zéro ou plusieurs visages », la détection n'existe pas (R-057 ouvert) |
 | R-049 (pas d'appariement artificiel) | Avertissement en tête et à l'exécution de `real_dataset_demo.py`, note dans `biometrics/README.md` | 4d28c32 | Conforme : script conservé, signalé comme hors évaluation |
 | S-064 (métriques) | Clés Olivetti/SOCOFing isolées sous `legacy_single_modality_olivetti_socofing`, non servies par `GET /metrics` | baaed79 | Partiel : les taux restent nuls sur données synthétiques (S-014) |
@@ -309,7 +309,7 @@ relancées. Le statut indique ce qui reste vrai après correction.
 | R-161 (tests de bout en bout) | Projet Playwright `e2e/` : 8 tests sur la pile Compose, captures `docs/captures/e2e_*.png` | branche exigences-completes | Partiel : hors CI, retrait avec TOTP et expiration de session non couverts |
 | P2-014 (react-router) | `react-router-dom` 7.18.7 dans les deux frontends ; tests portail 163 et DAB 224 relancés | branche exigences-completes | Conforme ; voir P2-014 |
 | Saisie dans le DAB (`AtmSession`) | Les événements `input` et `change` rafraîchissent l'inactivité après le gestionnaire de l'`<input>` (mise à jour différée) | branche exigences-completes | Corrigé ; révélé par les tests e2e |
-| R-036, R-037, R-039, R-040, R-057, S-014, S-050 (visage, empreinte, évaluation) | Non traités à ce stade de la branche | — | **Ouvert** (biométrie synthétique ; un bruit aléatoire reste accepté ; pas de détection de plusieurs visages) |
+| R-036, R-037, R-039, R-040, R-057, S-014, S-050 (visage, empreinte, évaluation) | Non traités à ce stade de la branche | — | **Ouvert** à l'audit (R-039/R-040 traités au lot L2 ; biométrie synthétique ; pas de détection de plusieurs visages) |
 
 ## Découvertes phase 2
 

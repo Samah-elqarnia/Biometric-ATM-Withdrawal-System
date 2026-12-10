@@ -27,7 +27,7 @@ portent un code (`INVALID_IMAGE`, `LOW_IMAGE_QUALITY`, `FACE_NOT_DETECTED`,
 décision, jamais les gabarits.
 
 Les gabarits sont des octets JSON UTF-8 avec `type`, `model_version`
-(`face-demo-v1` ou `fingerprint-demo-v1`) et `embedding` (1024 nombres finis).
+(`face-demo-v1` ou `fingerprint-gabor-v1`) et `embedding` (1024 nombres finis).
 Ils ne contiennent aucune image, mais restent des données biométriques
 potentiellement sensibles : le backend doit les chiffrer avant stockage.
 Une version incompatible ou un vecteur malformé est rejeté.
@@ -36,13 +36,27 @@ Une version incompatible ou un vecteur malformé est rejeté.
 
 - Visage **démo** : image normalisée 128 × 128, contrôle grossier de région
   (PAS de détection/alignement facial réel), vecteur pixel 32 × 32.
-- Empreinte **démo** : normalisation en niveaux de gris, contrôle de qualité
-  simple, 256 blocs de 8 × 8 avec quatre statistiques locales. Pas
-  d'extraction de minuties ni d'amélioration des crêtes certifiée.
+- Empreinte **démo** (`fingerprint-gabor-v1`) : normalisation en niveaux de
+  gris, filtre médian 3 × 3, amélioration des crêtes par banc de Gabor orienté
+  par le champ d'orientation, puis 256 blocs de 8 × 8 avec quatre descripteurs
+  (cos 2θ et sin 2θ pondérés par la cohérence, moyenne et écart-type de l'image
+  améliorée). Pas d'extraction de minuties.
+  Contrôle qualité fondé sur les crêtes (`fingerprint/quality.py`) : l'image est
+  refusée (`FINGERPRINT_UNREADABLE`) si l'énergie dans la bande des crêtes est
+  < 0.10 de l'énergie totale ou si la cohérence d'orientation est < 0.50. Bruit
+  aléatoire (blanc, gaussien ou lissé) et dégradés lisses sont ainsi refusés.
+  **Les gabarits empreinte enrôlés avec `fingerprint-demo-v1` sont invalides :
+  ré-enrôlement obligatoire** (le changement de version les fait rejeter avec
+  `INVALID_TEMPLATE`).
+  Limite : le contrôle ne reconnaît pas une « vraie » empreinte ; tout motif
+  périodique orienté (rayures, tissu) est accepté.
+  Mesuré : un bruit très lissé (sigma 10) est accepté dans 12 % des cas, des
+  dégradés fortement écrêtés (marches saturées) dans 23 %, et la marge de cohérence
+  disparaît avec un bruit additionnel très fort (sigma 80).
 - Scores cosinus ramenés dans [0, 1] ; `final = w × face + (1-w) × fingerprint`.
   `w=0.5` choisi parmi 0.1..0.9 sur la validation synthétique.
-- Décision : `face ≥ 0.7879` **et** `fingerprint ≥ 0.9784` **et**
-  `final ≥ 0.8657`. Ces **seuils démo** viennent d'un jeu synthétique ;
+- Décision : `face ≥ 0.7879` **et** `fingerprint ≥ 0.9072` **et**
+  `final ≥ 0.8284`. Ces **seuils démo** viennent d'un jeu synthétique ;
   ils ne prouvent aucun niveau de sûreté sur des personnes.
 
 ## Évaluation reproductible
@@ -54,7 +68,7 @@ python -m biometrics.evaluation.experiments
 ```
 
 Le dernier appel génère **uniquement** des textures synthétiques appariées
-(40 identités fictives, 20 validation et 20 test, 3 captures/identité,
+(40 identités fictives ; empreintes = champs de crêtes sinusoïdaux orientés, visages = textures lisses, 20 validation et 20 test, 3 captures/identité,
 40 essais positifs et 300 négatifs par split). Il choisit w et les trois
 seuils sur la validation puis produit `evaluation/results/metrics.json` et
 les ROC au format JSON **et SVG** sans images sources.

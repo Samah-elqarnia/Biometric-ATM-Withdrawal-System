@@ -65,8 +65,8 @@ const METRICS = {
   dataset: { type: 'synthetic-demo', origin: 'generated textures', test_trials: { genuine: 40, impostor: 300 } },
   test_results: {
     face: { far: 0.0, frr: 0.0, eer: 0.0, threshold: 0.7879 },
-    fingerprint: { far: 0.0, frr: 0.0, eer: 0.0, threshold: 0.9784 },
-    fusion: { far: 0.0, frr: 0.0, eer: 0.0, threshold: 0.8657 },
+    fingerprint: { far: 0.0133, frr: 0.0, eer: 0.0067, threshold: 0.9072 },
+    fusion: { far: 0.0, frr: 0.0, eer: 0.0, threshold: 0.8284 },
   },
   limitations: ['Synthetic textures cannot establish accuracy on real people'],
   face: { far: 0.36 },
