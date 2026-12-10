@@ -1,0 +1,32 @@
+# Filtre du contexte de build du backend (BuildKit : <Dockerfile>.dockerignore prioritaire).
+# On n'envoie que ce que le Dockerfile copie ; tout le reste (frontends, .venv, node_modules,
+# jeux de donnees, certificats, .env, cles) est exclu.
+*
+!backend
+!security
+!biometrics
+!deploy/backend/requirements.lock.txt
+!deploy/backend/migrate-and-seed.sh
+**/__pycache__
+**/*.pyc
+**/tests
+**/.pytest_cache
+**/node_modules
+**/dist
+**/datasets
+**/certs
+**/*.key
+**/*.crt
+**/*.pem
+**/*.p12
+**/.env
+**/.env.*
+**/*.png
+**/*.jpg
+**/*.jpeg
+**/*.bmp
+**/*.sqlite
+**/*.db
+**/*.log
+biometrics/examples
+biometrics/evaluation/results/*.svg

@@ -1,5 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -12,8 +13,21 @@ class LoginIn(BaseModel):
 class TokenOut(BaseModel):
     access_token: str
     token_type: str = "bearer"
-    role: str
+    role: str = Field(description="Staff role: agent, supervisor, auditor or admin")
     expires_in: int
+
+
+class LogoutOut(BaseModel):
+    status: Literal["logged_out"] = "logged_out"
+
+
+class MeOut(BaseModel):
+    """Who is logged in (E3-6). Never the password hash, the token or its jti."""
+
+    user_id: str
+    username: str
+    role: str = Field(description="Staff role: agent, supervisor, auditor or admin")
+    expires_at: datetime = Field(description="Expiry of the presented token (ISO 8601, UTC)")
 
 
 class TotpVerifyIn(BaseModel):

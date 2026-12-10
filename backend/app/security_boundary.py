@@ -18,23 +18,26 @@ from __future__ import annotations
 
 import hmac
 from dataclasses import dataclass
+from datetime import datetime
 
 from fastapi import Depends, Header, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from backend.app.database.connection import get_db
-from backend.app.models import AtmDevice, User
+from backend.app.models import AtmDevice, RevokedToken, User
 from security.anti_replay.nonce_manager import ATM_NONCES
 from security.authentication.atm_auth import (
     ATM_ID_HEADER,
     ATM_NONCE_HEADER,
     ATM_SIGNATURE_HEADER,
     ATM_TIMESTAMP_HEADER,
+    INVALID_ATM_AUTHENTICATION,
     verify_request,
 )
 from security.authentication.authentication import read_approval
 from security.authentication.jwt_handler import decode_token
+from security.authorization import Permission, has_permission
 from security.config import atm_secrets
 from security.errors import SecurityError
 from security.transaction_security.transaction_integrity import (
@@ -52,6 +55,10 @@ _bearer = HTTPBearer(auto_error=False)
 class Actor:
     id: str
     role: str
+    # Filled by get_actor from the presented token (E3-6: /auth/me, /auth/logout).
+    username: str = ""
+    token_jti: str | None = None
+    token_expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -64,8 +71,11 @@ class SupervisorApproval:
 
 
 def http_error(exc: SecurityError, *, authenticate: bool = False) -> HTTPException:
-    headers = {"WWW-Authenticate": "Bearer"} if authenticate else None
-    return HTTPException(exc.status_code, exc.as_detail(), headers=headers)
+    headers = {"WWW-Authenticate": "Bearer"} if authenticate else {}
+    retry_after = getattr(exc, "retry_after", None)
+    if retry_after:
+        headers["Retry-After"] = str(retry_after)  # 429 rate_limited (E3-3)
+    return HTTPException(exc.status_code, exc.as_detail(), headers=headers or None)
 
 
 def _unauthorized(message: str) -> HTTPException:
@@ -95,7 +105,14 @@ def get_actor(
     if user.role != claims.role:
         # A role changed after the token was issued: the token must be renewed.
         raise _unauthorized("Token role no longer matches the account")
-    return Actor(id=user.id, role=user.role)
+    # E3-6: a token revoked by /auth/logout is refused until it expires (one
+    # primary-key lookup). Same 401 authentication_failed, generic message.
+    if db.get(RevokedToken, claims.jti) is not None:
+        raise _unauthorized("Token is no longer valid")
+    return Actor(
+        id=user.id, role=user.role, username=user.username,
+        token_jti=claims.jti, token_expires_at=claims.expires_at,
+    )
 
 
 def get_atm(
@@ -149,7 +166,7 @@ def require_signed_transaction(
         raise http_error(exc) from exc
     secret = secrets.get(atm_id)
     if secret is None:
-        raise _unauthorized("Unknown ATM device")
+        raise _unauthorized(INVALID_ATM_AUTHENTICATION)  # E3-13: no "unknown ATM" hint
     digest = transaction_digest(
         kind="withdrawal", client_id=client_id, account_id=account_id,
         amount=amount, idempotency_key=idempotency_key, session_id=session_id,
@@ -161,22 +178,22 @@ def require_signed_transaction(
         raise http_error(exc) from exc
 
 
-def require_agent(actor: Actor = Depends(get_actor)) -> Actor:
-    if actor.role not in {"agent", "supervisor"}:
-        raise _forbidden("Agent role required")
-    return actor
+def require(permission: Permission):
+    """FastAPI dependency: an authenticated staff member holding ``permission``.
 
+    The role -> permission matrix lives in ``security.authorization.roles``
+    (E3-2); routes never list roles themselves. 401 without a valid token
+    (``get_actor``), 403 ``authorization_failed`` with a wrong role.
+    """
 
-def require_supervisor(actor: Actor = Depends(get_actor)) -> Actor:
-    if actor.role != "supervisor":
-        raise _forbidden("Supervisor role required")
-    return actor
+    def dependency(actor: Actor = Depends(get_actor)) -> Actor:
+        if not has_permission(actor.role, permission):
+            raise _forbidden(f"Permission {permission.value!r} required")
+        return actor
 
-
-def require_admin(actor: Actor = Depends(get_actor)) -> Actor:
-    if actor.role != "admin":
-        raise _forbidden("Admin role required")
-    return actor
+    dependency.required_permission = permission  # read by the RBAC drift test
+    dependency.__name__ = f"require_{permission.value}"
+    return dependency
 
 
 def get_supervisor_approval(

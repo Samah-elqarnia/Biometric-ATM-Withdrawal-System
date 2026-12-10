@@ -1,0 +1,219 @@
+# nginx et TLS (Lot 3)
+
+Point d'entree public unique du prototype (donnees fictives). nginx sert les deux
+applications compilees, termine le TLS et route l'API. Aucun CORS : les portails et
+l'API partagent la meme origine HTTPS.
+
+| Chemin public | Cible | Remarque |
+|---|---|---|
+| `/` | redirection 302 vers `/agency/` | |
+| `/agency/`, `/atm/` | fichiers statiques des builds Vite (`/usr/share/nginx/html/agency`, `/atm`) | repli `try_files $uri /<app>/index.html` pour recharger une route React |
+| `/api/...` (liste blanche) | backend FastAPI `backend:8000`, prefixe `/api` retire | routes du personnel |
+| `/api/atm/auth/challenge`, `/verify`, `/auth/totp/verify`, `/withdrawals/authorize` | ATM signer `atm-signer:8080`, prefixe `/api/atm` retire | `POST` seulement, sans query string |
+| `/healthz` | reponse `200 ok` locale | sonde pour le Lot 4 |
+
+## Fichiers
+
+- `nginx.conf` : configuration complete (routes, TLS, limites, journaux).
+- `conf/security-headers.conf` : CSP et en-tetes de securite (inclus dans chaque location, car
+  nginx n'herite pas des `add_header` d'un niveau superieur des qu'une location en definit un).
+- `conf/api-common.conf` : nettoyage des en-tetes d'identite, cache de l'API, timeouts communs.
+- `conf/staff-proxy.conf`, `conf/atm-proxy.conf` : reglages des routes personnel / DAB.
+- `conf/atm-access.conf` : restriction facultative d'acces a `/api/atm/` (par defaut `allow all`).
+- `conf/json-errors.conf`, `conf/api-error-headers.conf` : erreurs JSON generees par nginx.
+- `https-redirect.conf` + `docker-entrypoint.d/40-https-redirect.sh` : redirection HTTP -> HTTPS.
+- `Dockerfile` + `Dockerfile.dockerignore` : image multi-etapes (build des deux Vite, puis nginx).
+- `gen-certs.sh` : certificats de test (reutilise `scripts/generate_test_certs.sh`).
+- `test_routing.sh` : verification reelle du routage (voir plus bas).
+
+## Routage de l'API : liste blanche
+
+Les routes du personnel sont enumerees explicitement ; tout le reste de `/api/` est refuse par
+nginx. Choix de la liste blanche : une route ajoutee plus tard au backend (ou la documentation
+OpenAPI de FastAPI, active par defaut) n'est jamais exposee par accident.
+
+- Relayees (prefixe `/api` retire) : `POST /auth/login` (limite de debit), `POST /auth/logout`,
+  `GET /auth/me`, `POST /auth/approval`, `POST /enroll` (22 Mio), `GET /clients`,
+  `GET /clients/{id}`, `GET /clients/{id}/transactions`, `POST /accounts/{id}/suspend|reactivate`,
+  `PUT|DELETE /templates/{id}` (22 Mio), `POST /withdrawals/alternative`,
+  `GET /audit/events`, `GET /audit/integrity`, `GET /metrics`. Les identifiants sont limites a
+  `[A-Za-z0-9_-]+` ; la methode est controlee par le backend (405 sinon). Les ancres utilisent `\z`
+  (et non `$`, qui accepterait un saut de ligne final).
+- Refusees explicitement (403 JSON `forbidden`) : `/api/auth/challenge`, `/api/verify`,
+  `/api/auth/totp/verify`, `/api/withdrawals/authorize` : le signer est le seul chemin public des
+  quatre routes DAB. Les variantes `//`, `/./` et `%2F` sont normalisees ou decodees par nginx
+  avant la comparaison, donc refusees aussi.
+- Tout autre chemin (`/api/docs`, `/api/redoc`, `/api/openapi.json`, `/api/unknown`...) : 404 JSON
+  `not_found`. `/api/atm/<autre>` : 404 ; methode autre que `POST` sur les quatre routes : 405
+  avec `Allow: POST` ; chaine de requete (`?x=1`) : 400 `bad_request`.
+
+Le signer recoit exactement `/auth/challenge`, `/verify`, `/auth/totp/verify`,
+`/withdrawals/authorize` (chemin fixe dans `proxy_pass`) : il signe le chemin que FastAPI verra.
+La query string est refusee plutot qu'ignoree : la signature HMAC ne la couvre pas (E3-5) et le
+signer exige `req.url` exact.
+
+## Flux et protections
+
+```
+navigateur --TLS 1.2/1.3--> nginx --HTTP, reseau interne--> backend   (personnel, JWT)
+navigateur --TLS 1.2/1.3--> nginx --HTTP, reseau interne--> signer --HTTP, reseau interne--> backend (DAB, HMAC)
+```
+
+1. Navigateur -> nginx : TLS (TLS 1.2 et 1.3, suites AEAD a echange ECDHE, tickets de session
+   desactives). Certificat de test signe par une AC locale (voir `gen-certs.sh`).
+2. nginx -> backend et nginx -> signer, signer -> backend : **HTTP en clair** sur le reseau interne
+   du Lot 4 (reseau Docker non publie). Ces liens ne sont **pas chiffres** ; la protection repose
+   sur l'isolation reseau (seul nginx publie des ports). Ce n'est pas du TLS de bout en bout.
+3. Authentification HMAC du DAB : le signer ajoute `X-ATM-ID/Timestamp/Nonce/Signature` (et
+   `X-Transaction-Signature` pour le retrait). C'est une authentification applicative, **pas** du
+   chiffrement : le HMAC ne protege pas la confidentialite du corps.
+4. mTLS : **non implemente**. Le HMAC et l'isolation reseau suffisent au perimetre ; un exemple
+   commente figure dans `conf/atm-access.conf`. Ne pas le considerer comme actif.
+
+En-tetes (sur `/api/` et `/api/atm/`) : `X-ATM-ID`, `X-ATM-Timestamp`, `X-ATM-Nonce`,
+`X-ATM-Signature`, `X-Transaction-Signature`, `Forwarded`, `X-Forwarded-Host`,
+`X-Forwarded-Port`, `Proxy` sont supprimes (une valeur vide dans `proxy_set_header` fait
+supprimer l'en-tete, verifie avec un amont factice) ; `X-Forwarded-For` et `X-Real-IP` sont
+**remplaces** par `$remote_addr` (jamais `$proxy_add_x_forwarded_for`) ; `X-Forwarded-Proto` vaut
+`$scheme` ; `Host` est fixe. `Authorization` et `X-Supervisor-Approval` passent.
+
+Adresse IP du client : lancer le backend avec `--workers 1 --proxy-headers
+--forwarded-allow-ips=<IP fixe de nginx>` (jamais `*`). uvicorn ne fait confiance a
+`X-Forwarded-For` que si la connexion vient de cette IP ; comme nginx ecrase l'en-tete par
+l'adresse TCP du client, une valeur forgee par le navigateur n'atteint jamais le limiteur par IP.
+Limites a connaitre : derriere Docker, l'adresse vue par nginx peut etre celle de la passerelle du
+reseau Docker (proxy userland) et non celle du poste ; et le signer ne transmet pas l'IP du client :
+pour les routes DAB le backend voit l'adresse du signer (les limiteurs par IP de ces routes sont
+donc communs).
+
+Reponses : les erreurs du backend et du signer (4xx/5xx, corps JSON `{"detail":{"code",...}}`,
+`Retry-After`, `WWW-Authenticate`) sont relayees telles quelles (`proxy_intercept_errors off`).
+Seules les erreurs generees par nginx ont un corps JSON : 400 `bad_request`, 403 `forbidden`,
+413 `payload_too_large`, 429 `rate_limited` (avec `Retry-After`), 502/503/504
+`upstream_unavailable`. `Cache-Control: no-store` et `Pragma: no-cache` sur toutes les reponses
+`/api/` (ceux du service sont masques : un seul en-tete).
+
+Statique : `/<app>/assets/*` (fichiers hashes) `public, max-age=31536000, immutable` ; `index.html`
+et autres fichiers `no-cache` ; un fichier avec extension absent donne 404, jamais `index.html`.
+Rechargement d'une route React (`/agency/clients`, `/atm/resultat`) : `index.html`.
+
+## Limites, delais, journaux
+
+- Corps : 22 Mio (= limite du signer) sur `/api/atm/verify`, `/api/enroll`, `PUT /api/templates/*` ;
+  1 Mio ailleurs. Au-dessus : 413 JSON.
+- Erreurs 431/400 de nginx sur des en-tetes trop gros : reponse nginx sans corps JSON garanti (documente, non corrige). Les URI ou Host invalides donnent un 400 JSON (`/_e400`, URI interne).
+- Delais : en-tetes 10 s, corps 30 s (entre deux lectures), envoi 30 s, connexion amont 5 s,
+  lecture amont 35 s pour le DAB (au-dessus des 30 s du DAB et des 10 s signer -> backend) et 60 s
+  pour le personnel. Non testes (trop longs). Amont arrete : 504 JSON genere par nginx, verifie par `test_routing.sh`. Amont fige (`kill -STOP`) : 504 apres 60 s observe manuellement une fois, hors script. `Retry-After` du 429 de nginx : 2 s (coherent avec 30 requetes/minute).
+- `proxy_request_buffering on` : nginx recoit tout le corps (protege le signer des clients lents,
+  applique la taille), puis le transmet octet pour octet avec le meme `Content-Type` et la meme
+  frontiere multipart. Pas de nouvelle tentative (`proxy_next_upstream off`) : rejouer un POST signe
+  consommerait un nonce. `keepalive_timeout 4s` cote amont evite un 502 sur connexion reutilisee.
+- Debit : `limit_req` 30 requetes/minute (rafale 10) sur `/api/auth/login`, 10/s (rafale 30) sur
+  `/api/atm/*`, 100 connexions par IP. Les limiteurs applicatifs (5 echecs par compte, 20 par IP,
+  3 essais par defi, 429 `fallback_required`) restent la reference.
+- Journal d'acces (stdout) : `$remote_addr`, date, methode et chemin public `/api/...` (variable `$log_path`, extraite de `$request_uri`, donc le chemin recu et non le chemin reecrit ; **sans** query),
+  statut, taille, duree, user-agent. Ni `$request`, ni `$args`, ni `Authorization`, ni `X-*`, ni corps.
+- Journal d'erreurs (stderr, niveau `warn`, conserve) : **attention**, une ligne d'erreur nginx cite la
+  requete avec sa query string (constate : un 504 sur `GET /api/clients?q=...` ecrit `request:
+  "GET /api/clients?q=..."` et l'URL amont). Aucun jeton ni corps. Recommandation : jamais de
+  donnee sensible (CNIE, jeton, code) dans une query string ; traiter le journal d'erreurs comme
+  sensible ; option plus discrete : `error_log /dev/stderr crit;` (moins de lignes, la query reste
+  citee dans celles qui subsistent).
+- `server_tokens off` : pas de numero de version.
+
+## TLS et HSTS
+
+`gen-certs.sh` appelle `scripts/generate_test_certs.sh` vers `deploy/nginx/certs/`
+(ignore par git), puis renomme le certificat `backend` (SAN `localhost`, `127.0.0.1`, `serverAuth`)
+en `server.crt/server.key`, supprime le certificat client DAB et la cle de l'AC. Le client doit
+faire approuver `certs/ca.crt` (`curl --cacert`). Les certificats ne sont jamais copies dans
+l'image : montes en lecture seule dans `/etc/nginx/certs`. Ce sont des certificats de test.
+
+HSTS n'est **pas** active : il s'applique par nom d'hote (pas par port), donc sur `localhost` il
+forcerait HTTPS sur tous les autres serveurs locaux, et avec une AC de test il supprimerait le
+contournement de l'avertissement du navigateur. Hors local, avec un vrai certificat, ajouter dans
+`conf/security-headers.conf` : `add_header Strict-Transport-Security "max-age=31536000" always;`.
+
+CSP : `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:;
+font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';
+frame-ancestors 'none'`. `data:` pour le QR TOTP, `blob:` pour les apercus de captures. Les deux
+builds ne contiennent ni script ni style inline (voir verification). Autres en-tetes :
+`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy` (camera,
+micro, geolocalisation desactives), `X-Frame-Options: DENY`, COOP/CORP `same-origin`.
+
+## Redirection HTTP -> HTTPS avec un port public non standard
+
+Ports internes 80/443. `PUBLIC_HTTPS_PORT` (defaut 443) donne le port HTTPS vu par le navigateur
+(ex. `8443` si l'hote publie `8443:443`) ; `PUBLIC_HOST` (facultatif) impose le nom d'hote, sinon
+l'en-tete `Host` sans port est repris. Le script d'entree ecrit `return 301
+https://<hote>:<port>$request_uri;`. **Risque residuel** : sans `PUBLIC_HOST`, la redirection reflete l'en-tete `Host` recu
+(verifie : `Host: evil.example` donne `Location: https://evil.example:<port>/...`). Elle ne sert que
+la requete de l'appelant, mais `PUBLIC_HOST` doit etre defini en deploiement (le Lot 4 le fixera) ;
+avec `PUBLIC_HOST` defini, le `Host` forge est ignore (verifie). Les redirections de nginx (`/agency` -> `/agency/`) sont
+relatives (`absolute_redirect off`), donc correctes avec n'importe quel port.
+
+## Commandes
+
+```bash
+# 1. certificats de test (ignores par git)
+deploy/nginx/gen-certs.sh
+# 2. image (contexte = racine du depot ; filtre : deploy/nginx/Dockerfile.dockerignore)
+docker build -f deploy/nginx/Dockerfile -t lot3-nginx .
+# 3. verification de la configuration
+docker run --rm -v "$PWD/deploy/nginx/certs:/etc/nginx/certs:ro" \
+  --add-host backend:127.0.0.1 --add-host atm-signer:127.0.0.1 lot3-nginx nginx -t
+# 4. execution (exemple ; backend et signer doivent ecouter sur une adresse joignable par le conteneur)
+docker run -d --name lot3-nginx --add-host backend:host-gateway --add-host atm-signer:host-gateway \
+  -e PUBLIC_HTTPS_PORT=8443 -v "$PWD/deploy/nginx/certs:/etc/nginx/certs:ro" -p 8081:80 -p 8443:443 lot3-nginx
+curl --cacert deploy/nginx/certs/ca.crt https://localhost:8443/agency/
+```
+
+nginx refuse de demarrer si `backend` ou `atm-signer` ne se resolvent pas (echec rapide voulu) : en
+Docker Compose (Lot 4), `depends_on` les services internes.
+
+## Verification (`test_routing.sh`)
+
+Prerequis : image construite, certificats generes, backend et signer en marche (base jetable
+seedee, `DEMO_INITIAL_BALANCE=5000.00`), variables `STAFF_PASSWORD`, `FACE_ENR`, `FP_ENR`,
+`FACE_VER`, `FP_VER` (PNG synthetiques de `biometrics.evaluation.experiments.generate_capture`),
+facultativement `BAD_FACE`/`BAD_FP` (autre identite). Le script demarre et supprime ses propres
+conteneurs `lot3-nginx`, `lot3-echo`, `lot3-nginx-echo` et le reseau `lot3-net` (un second nginx
+devant un amont factice qui renvoie les en-tetes recus). Ports hote : 8081, 8443, 9080, 9443.
+Il affiche `[ok]`, `[FAIL]` ou `[skip]` et un bilan ; code de retour 0 si aucun echec.
+
+## Risques residuels
+
+- Quiconque atteint `/api/atm/` obtient des requetes signees : le signer signe ce que le navigateur
+  envoie et n'est pas une preuve d'identite materielle du DAB. Le backend reste l'autorite (defi,
+  biometrie, TOTP, signature de transaction). `conf/atm-access.conf` permet de limiter par IP.
+- E3-5 non corrige : `X-ATM-Signature` ne couvre pas le corps ni la query ; nginx et le signer
+  transmettent les octets recus sans pouvoir en prouver l'integrite sur les trois premieres routes.
+- Liens internes en HTTP clair ; mTLS non implemente.
+- Journal d'erreurs : peut contenir des query strings (voir plus haut).
+- Certificat de test, pas de HSTS, pas de limitation fine par utilisateur (limiteurs par IP, qui
+  peuvent regrouper des postes derriere un meme NAT ou la passerelle Docker).
+- Le conteneur nginx s'execute avec un processus maitre root (image officielle) ; les processus de
+  travail tournent sous l'utilisateur `nginx`.
+- Navigateur : seules les pages `/agency/`, `/agency/clients`, `/atm/`, `/atm/resultat` ont ete
+  chargees dans Chrome headless (`--dump-dom`, console journalisee) : aucune violation CSP n'a ete
+  rapportee (un temoin positif avec script inline en rapporte bien une). Aucun parcours
+  interactif (saisie, QR TOTP, apercus blob) n'a ete execute dans un navigateur.
+
+## Pour Docker Compose (Lot 4, documentation seulement, rien de ceci n'est configure ni teste ici)
+
+- **Resolution des noms** : nginx resout `backend` et `atm-signer` une seule fois au demarrage.
+  Utiliser `depends_on` (`condition: service_healthy` ou `service_started`), `restart:
+  unless-stopped`, ou des IP fixes ; apres la recreation d'un service, `nginx -s reload` (sinon
+  nginx garde l'ancienne IP).
+- **Sante** : l'image n'a ni `USER` ni `HEALTHCHECK`. `/healthz` n'existe qu'en HTTPS : healthcheck
+  Compose en HTTPS (`wget --no-check-certificate -qO- https://localhost/healthz` ou `--ca-certificate`).
+- **Systeme de fichiers en lecture seule** : le script d'entree ecrit `/etc/nginx/https-redirect.conf` ;
+  `read_only: true` exige un `tmpfs` ou un volume pour ce fichier, ainsi que pour `/var/cache/nginx`
+  (corps de requete tamponnes) et `/run`.
+- **Backend** : `--workers 1 --proxy-headers --forwarded-allow-ips=<IP fixe de nginx sur le reseau
+  interne>` (jamais `*`) ; definir `PUBLIC_HTTPS_PORT` et `PUBLIC_HOST`.
+- **Tests E2E repetes** : le limiteur nginx du login (30 requetes/minute, rafale 10, `nginx.conf`,
+  `limit_req_zone ... zone=login`) peut gener des essais enchaines depuis une meme IP ; en test,
+  monter un `nginx.conf` ajuste (rate plus haut) plutot que d'affaiblir la configuration livree.
+  Le limiteur applicatif du backend reste actif.

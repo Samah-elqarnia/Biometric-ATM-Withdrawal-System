@@ -50,6 +50,7 @@ def secure():
         ("agent-e2e", "agent"),
         ("supervisor-e2e", "supervisor"),
         ("admin-e2e", "admin"),
+        ("auditor-e2e", "auditor"),
     ):
         db.add(User(username=username, role=role, password_hash=hash_password(PASSWORD)))
     db.commit()
@@ -137,13 +138,16 @@ def test_staff_jwt_rbac_and_audit_integrity(secure):
         "username": "agent-e2e", "password": "not-the-password",
     }).status_code == 401
 
+    # E3-2: the audit trail is read by the auditor, not by the technical admin.
     admin = _login(http, "admin-e2e")
-    events = http.get("/audit/events", headers=admin)
+    assert http.get("/audit/events", headers=admin).status_code == 403
+    auditor = _login(http, "auditor-e2e")
+    events = http.get("/audit/events", headers=auditor)
     assert events.status_code == 200
     types = [event["event_type"] for event in events.json()]
     assert "staff_login" in types
     assert "staff_login_failed" in types
-    integrity = http.get("/audit/integrity", headers=admin).json()
+    integrity = http.get("/audit/integrity", headers=auditor).json()
     assert integrity["valid"] is True
     assert integrity["checked"] >= 3
 
@@ -166,6 +170,32 @@ def test_atm_signature_replay_and_clock_skew(secure):
     assert http.post("/auth/challenge", json=body, headers=stale).status_code == 401
 
     assert http.post("/auth/challenge", json=body).status_code == 401
+
+
+def test_unknown_atm_and_forged_signature_get_identical_responses(secure):
+    """E3-13: an attacker cannot tell whether an ATM id exists."""
+    http, atm = secure["http"], secure["atm"]
+    body = {"identifier": "unknown-client", "amount": "10.00"}
+    unknown = _atm_headers("00000000-0000-0000-0000-000000000000", "POST", "/auth/challenge")
+    forged = _atm_headers(atm.id, "POST", "/auth/challenge")
+    forged["X-ATM-Signature"] = "0" * 64
+    responses = [http.post("/auth/challenge", json=body, headers=h) for h in (unknown, forged)]
+    for response in responses:
+        assert response.status_code == 401
+        assert response.json() == {"detail": {
+            "code": "authentication_failed", "message": "Invalid ATM authentication",
+        }}
+    assert responses[0].headers.get("www-authenticate") == responses[1].headers.get("www-authenticate")
+    # Missing headers keep their own message (it reveals nothing about a device).
+    missing = http.post("/auth/challenge", json=body)
+    assert missing.json()["detail"]["message"] == "Missing ATM authentication headers"
+    # The refused forged request did not burn its nonce: signed properly, it passes.
+    retry = dict(forged)
+    retry["X-ATM-Signature"] = _atm_headers(
+        atm.id, "POST", "/auth/challenge", nonce=forged["X-ATM-Nonce"],
+        timestamp=int(forged["X-ATM-Timestamp"]),
+    )["X-ATM-Signature"]
+    assert http.post("/auth/challenge", json=body, headers=retry).status_code == 404
 
 
 def test_high_value_withdrawal_needs_totp_and_a_signed_transaction(secure):

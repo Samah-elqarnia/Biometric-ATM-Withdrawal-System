@@ -1,6 +1,8 @@
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
+
+from backend.app.schemas.client import format_amount
 
 
 class WithdrawalIn(BaseModel):
@@ -24,3 +26,7 @@ class WithdrawalOut(BaseModel):
     transaction_id: str
     status: str
     amount: Decimal
+
+    @field_serializer("amount")
+    def _amount(self, value: Decimal) -> str:
+        return format_amount(value)  # always "300.00", first call and replay alike (E2-11)

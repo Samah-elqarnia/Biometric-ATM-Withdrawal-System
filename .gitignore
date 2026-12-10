@@ -27,3 +27,27 @@ certs/
 *.png
 *.bmp
 *.pdf
+# sorties régénérables de scripts/run_experiments.py (E1-6)
+biometrics/evaluation/results_experiments/
+# fichiers générés et temporaires
+build/
+coverage/
+.ruff_cache/
+.mypy_cache/
+.DS_Store
+*.bak
+*.orig
+*.tmp
+*.swp
+secrets/
+# fichiers de travail locaux, jamais versionnés
+AGENTS.md
+CLAUDE.md
+.claude/
+docs/phase2_*
+# livrables de remise (exceptions à *.pdf et *.png)
+!docs/rapport/rapport_final.pdf
+!docs/presentation/
+!docs/presentation/**
+!docs/captures/
+!docs/captures/**

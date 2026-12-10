@@ -34,7 +34,18 @@ def main() -> None:
         face_template,
         fingerprint_template,
     )
-    print(result)
+    print("Authentique (mêmes captures que l'enrôlement) :", result)
+
+    # Imposteur : capture synthétique d'une autre identité, face au gabarit enrôlé.
+    impostor = verify_biometrics(
+        synthetic_image(97),
+        synthetic_image(131),
+        face_template,
+        fingerprint_template,
+    )
+    print("Imposteur (autre identité) :", impostor)
+    if impostor["decision"] != "rejected":
+        raise SystemExit("La démo attend un refus de l'imposteur.")
 
 
 if __name__ == "__main__":

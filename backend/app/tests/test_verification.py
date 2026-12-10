@@ -28,6 +28,13 @@ def verify(context, enrolled, issued, face=None, fingerprint=None):
 def test_both_modalities_required_and_scores_private(context, enrolled):
     wrong_face = generate_capture(155, 1, "face")
     wrong_finger = generate_capture(155, 1, "fingerprint")
+    # Accepted case first: after 3 refusals the client is sent to a branch (E2-3).
+    issued = challenge(context, enrolled)
+    result = verify(context, enrolled, issued)
+    assert result.json()["decision"] == "accepted"
+    assert result.json()["totp_required"] is False
+    assert result.json()["verification_id"]
+    assert verify(context, enrolled, issued).status_code == 409
     for face, finger in [
         (wrong_face, enrolled["fingerprint"]),
         (enrolled["face"], wrong_finger),
@@ -39,22 +46,17 @@ def test_both_modalities_required_and_scores_private(context, enrolled):
         assert result.json()["decision"] == "rejected"
         assert "face_score" not in result.text
         assert "fingerprint_score" not in result.text
-    issued = challenge(context, enrolled)
-    result = verify(context, enrolled, issued)
-    assert result.json()["decision"] == "accepted"
-    assert result.json()["totp_required"] is False
-    assert result.json()["verification_id"]
-    assert verify(context, enrolled, issued).status_code == 409
 
 
 def test_three_failed_attempts_and_expiration(context, enrolled):
+    # Issued before the refusals: the per-client limit (E2-3) refuses new challenges after them.
+    expired = challenge(context, enrolled)
     issued = challenge(context, enrolled)
     wrong_face = generate_capture(155, 1, "face")
     for _ in range(3):
         assert verify(context, enrolled, issued, wrong_face).json()["decision"] == "rejected"
     assert verify(context, enrolled, issued).status_code == 409
 
-    expired = challenge(context, enrolled)
     record = context["db"].get(AuthChallenge, expired["challenge_id"])
     record.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
     context["db"].commit()

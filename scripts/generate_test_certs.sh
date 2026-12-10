@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Disposable TLS material for the local ATM mTLS demonstration.
+# Disposable TLS material for the local demonstration (nginx TLS).
 #
 #   ./scripts/generate_test_certs.sh [output-dir]
 #
-# Produces a local CA, a backend server certificate and an ATM client
-# certificate. The output directory is gitignored and must never be used
+# Produces a local CA, a server certificate and an ATM client certificate.
+# The client certificate is not used: mTLS is not implemented, the ATM
+# authenticates with HMAC request signatures. The output directory is gitignored and must never be used
 # outside local tests: these keys are not secrets worth protecting, they are
 # public demo material.
 set -euo pipefail

@@ -29,14 +29,14 @@ l'établit ; le statut est honnête, y compris lorsqu'il est partiel.
 | # | Menace | Scénario | Contrôle | Preuve | Statut |
 |---|---|---|---|---|---|
 | M1 | Fuite de la base | Vol d'un dump SQL, lecture des gabarits | AES-256-GCM, nonce 96 bits par modalité, clés hors base/Git, AAD liant sujet+modalité+version | `test_encryption.py`, `test_security_flow.py` (gabarit altéré → 422) | Traité |
-| M2 | Usurpation du terminal | Faux DAB qui demande des retraits | Signature HMAC-SHA256 `atm_id\|timestamp\|nonce\|méthode\|chemin`, dérive 30 s, nonce à usage unique | `test_atm_auth.py`, smoke test (nonce rejoué → 409) | Traité |
+| M2 | Usurpation du terminal | Faux DAB qui demande des retraits | Signature HMAC-SHA256 du texte `atm_id\ntimestamp\nnonce\nMÉTHODE\nchemin` (sauts de ligne), dérive 30 s, nonce à usage unique ; identifiant inconnu et signature fausse donnent la même erreur | `test_atm_auth.py`, smoke test (nonce rejoué → 409) | Traité |
 | M3 | Rejeu de requête | Rejouer un défi, une vérification ou un retrait | Défi 120 s à usage unique (3 tentatives), nonce DAB, idempotence en base | `test_anti_replay.py`, smoke test | Traité |
 | M4 | Altération en transit | Passer 500 DH à 5 000 DH entre vérification et débit | `X-Transaction-Signature` = HMAC de l'empreinte client/compte/montant/défi/session/clé/DAB | `test_transaction_integrity.py`, smoke test (montant modifié → 422) | Traité |
-| M5 | Vol de jeton personnel | Réutiliser un JWT agent volé | HS256 15 min, claims obligatoires, rôle revérifié en base à chaque requête, compte inactif → 403 | `test_jwt.py`, `test_rbac.py` | Traité (pas de révocation par `jti`) |
-| M6 | Escalade de privilèges | Agent qui suspend un compte ou lit le journal | Matrice de permissions explicite, rôle inconnu = aucune permission | `test_rbac.py` (403 par rôle) | Traité |
+| M5 | Vol de jeton personnel | Réutiliser un JWT agent volé | HS256 15 min, claims obligatoires, rôle revérifié en base à chaque requête, compte inactif → 401 ; révocation par `jti` à la déconnexion (`/auth/logout`) | `test_jwt.py`, `test_rbac.py`, `test_logout.py` | Traité |
+| M6 | Escalade de privilèges | Agent qui suspend un compte ou lit le journal | Matrice de permissions explicite, rôle inconnu = aucune permission | `test_rbac.py`, `backend/app/tests/test_rbac_http.py` (403 HTTP par rôle et par route) | Traité |
 | M7 | Compromission du journal | Supprimer ou modifier une ligne d'audit | Chaîne HMAC couvrant l'événement précédent + ordre d'append `sequence`, clé hors base | `test_audit_chain.py` (altération, suppression, réordonnancement), `/audit/integrity` | Traité |
 | M8 | Rejeu du second facteur | Réutiliser un code TOTP observé | Code lié à la session vérifiée, pas de temps persisté (`last_used_step`), rejeu → 409 | `test_totp.py`, smoke test | Traité |
-| M9 | Force brute | Deviner un mot de passe ou un code | Argon2id, 5 tentatives / 5 min par compte, journalisation du blocage | `test_password_hashing.py`, `test_rate_limiting.py` | Traité |
+| M9 | Force brute | Deviner un mot de passe ou un code | Argon2id, 5 tentatives / 5 min par compte, quota par IP qui ne compte que les échecs (`429` + `Retry-After`), journalisation du blocage | `test_password_hashing.py`, `test_rate_limiting.py` | Traité |
 | M10 | Fuite d'information par l'API | Lire des scores, des gabarits ou un oracle temporel | Réponse limitée à `decision`/`verification_id`/`totp_required` ; aucun gabarit exposé ; travail constant sur identifiant inconnu | `test_security_flow.py`, `docs/api.md` | Traité |
 | M11 | Usurpation de présentation | Photo du visage, doigt en silicone | Aucun contrôle de vivacité ; détecteur non réel | — | **Non traité** (déclaré) |
 | M12 | Compromis de l'administrateur | Admin technique malveillant | Admin = configuration/services, pas d'accès aux données brutes ; pas de route de déchiffrement | `test_rbac.py` | Partiel (un admin reste privilégié) |
@@ -49,8 +49,8 @@ présentés comme couverts.
 
 | Acteur | Mécanisme | Propriétés |
 |---|---|---|
-| Personnel | JWT HS256 (`/auth/login`) | 15 min, `exp/iat/iss/aud/sub/jti/typ` obligatoires, rôle revérifié en base à chaque requête |
-| DAB | HMAC-SHA256 sur `atm_id \| timestamp \| nonce \| méthode \| chemin` | dérive 30 s, nonce à usage unique, signature liée à la route |
+| Personnel | JWT HS256 (`/auth/login`) | 15 min, `exp/iat/iss/aud/sub/jti/typ` obligatoires, rôle revérifié en base à chaque requête ; `/auth/me` (utilisateur connecté), `/auth/logout` (révocation du `jti`) |
+| DAB | HMAC-SHA256 sur `atm_id\ntimestamp\nnonce\nMÉTHODE\nchemin` (champs séparés par des sauts de ligne) | dérive 30 s, nonce à usage unique, signature liée à la route ; DAB inconnu et signature fausse : même réponse 401 |
 | Superviseur | Jeton d'approbation séparé | lié à `operation_digest` (opération exacte), 2 min, rôle `supervisor` |
 | Client | Biométrie + TOTP | jamais de jeton ; le second facteur ne remplace pas la biométrie |
 
@@ -58,13 +58,15 @@ Mots de passe : Argon2id (19 MiB, 2 passes, sel 16 octets) ; les empreintes
 bcrypt existantes restent vérifiables et sont ré-hachées à la connexion
 suivante. Un nom d'utilisateur inconnu consomme le même travail qu'un mot de
 passe erroné (pas d'oracle temporel). Cinq tentatives par compte et par fenêtre
-de 5 minutes (`429`), journalisées.
+de 5 minutes (`429`), journalisées ; le quota par IP ne compte que les échecs.
 
 ## 4. Autorisation (RBAC)
 
-Trois rôles : `agent`, `supervisor`, `admin`. La matrice est explicite dans
+Quatre rôles : `agent`, `supervisor`, `auditor`, `admin`. La matrice est explicite dans
 `security/authorization/roles.py` ; un rôle inconnu ne possède aucune
-permission. La procédure de secours exige **deux personnes distinctes** :
+permission. L'auditeur est le seul à lire le journal d'audit ; l'admin ne lit plus le
+journal et n'a accès qu'à `/metrics`. Toutes les routes du personnel sont branchées sur
+cette matrice. La procédure de secours exige **deux personnes distinctes** :
 l'agent fournit la vérification CNIE, le superviseur contre-signe la même
 opération ; réutiliser son jeton sur un autre montant échoue (403). Aucun rôle,
 agent compris, ne peut consulter un gabarit en clair : aucune route ne les
@@ -91,7 +93,8 @@ renvoie.
 ## 6. Anti-rejeu et intégrité des transactions
 
 - Défi à durée de vie courte (120 s), nonce unique, statut `issued/verified/
-  consumed/blocked`, trois tentatives maximum.
+  consumed/blocked`, trois tentatives maximum ; et au plus 3 échecs par client, tous
+  défis confondus, puis `429 fallback_required` sur `/auth/challenge` et `/verify`.
 - La session lie client, compte, DAB, montant, défi et expiration ; toute
   divergence est refusée (403).
 - Chaque retrait doit porter `X-Transaction-Signature` : HMAC de l'empreinte
@@ -185,10 +188,10 @@ Exigences issues de la répartition (§5.2) et du sujet v2.0.0.
 | Exigence | Contrôle | Preuve | Statut |
 |---|---|---|---|
 | JWT courte durée, mots de passe hachés | `jwt_handler.py`, `password_hashing.py`, `/auth/login` | `test_jwt.py`, `test_password_hashing.py` | Implémenté et testé |
-| Rôles et permissions | `authorization/roles.py`, `permissions.py` | `test_rbac.py` (403 par rôle) | Implémenté et testé |
+| Rôles et permissions | `authorization/roles.py`, `permissions.py` | `test_rbac.py`, `backend/app/tests/test_rbac_http.py` (403 HTTP par rôle et par route) | Implémenté et testé |
 | AES-256-GCM, nonce unique, intégrité | `encryption/aes_encryption.py`, `key_management.py` | `test_encryption.py`, gabarit altéré → 422 | Implémenté et testé |
 | Clé hors base et hors Git | `TEMPLATE_ENCRYPTION_KEYS` en environnement, version de clé en base | `.env.example`, `security/README.md` | Implémenté |
-| Authentification du DAB sans secret côté navigateur | HMAC + nonce dans `atm_auth.py` | `test_atm_auth.py`, smoke test | Implémenté et testé |
+| Authentification du DAB sans secret côté navigateur | HMAC + nonce dans `atm_auth.py` | `test_atm_auth.py`, smoke test | Implémenté et testé pour l'identité, la méthode et le chemin ; **partiellement implémenté** pour l'intégrité de la requête (corps et chaîne de requête non signés, voir §14) |
 | TLS pour toutes les communications | Terminé par le proxy (nginx de l'étudiant 4) | `scripts/generate_test_certs.sh`, `deploy/` | **Partiel** (livré par l'étudiant 4) |
 | Anti-rejeu : nonce, durée courte, usage unique | `challenge.py`, `nonce_manager.py` | `test_anti_replay.py`, `/auth/challenge` rejoué → 409 | Implémenté et testé |
 | Intégrité transactionnelle | `transaction_integrity.py`, `X-Transaction-Signature` | `test_transaction_integrity.py`, montant modifié → 422 | Implémenté et testé |
@@ -198,7 +201,7 @@ Exigences issues de la répartition (§5.2) et du sujet v2.0.0.
 | Journal complet, chaîné HMAC, sans données biométriques | `audit_logger.py`, `audit_integrity.py`, `/audit/events` | `test_audit_chain.py`, `/audit/integrity` | Implémenté et testé |
 | Scores jamais renvoyés au navigateur | Réponse `/verify` = décision + identifiants | `test_security_flow.py`, `docs/api.md` | Implémenté et testé |
 | Deux personnes pour le secours | Jeton superviseur lié à l'opération | `test_security_flow.py`, `test_transaction_integrity.py` | Implémenté et testé |
-| Contrat d'API documenté | `docs/openapi.json` (16 routes), `docs/api.md` | Généré depuis l'application | Implémenté |
+| Contrat d'API documenté | `docs/openapi.json` (19 chemins, 20 opérations), `docs/api.md` | Généré depuis l'application | Implémenté |
 | Démonstration reproductible | `scripts/smoke_test.py` (30 vérifications HTTP), `images/` (100 paires) | Exécution locale documentée | Implémenté |
 
 Les statuts « partiel » et « non réalisé » sont assumés : ils correspondent à
@@ -252,8 +255,15 @@ Correspondance avec les noms demandés dans la répartition :
 - **État partagé en mémoire** : nonces DAB et compteurs de limitation vivent
   dans le processus. Un déploiement multi-réplicas doit les déplacer vers Redis
   ou PostgreSQL, sinon un rejeu peut passer d'un réplica à l'autre.
-- **Révocation JWT** : pas de liste par `jti` ; la désactivation du compte
-  (`users.status`) suffit au prototype.
+- **Révocation JWT** : `/auth/logout` révoque le `jti` du jeton présenté (table
+  `revoked_tokens`) ; le jeton d'approbation superviseur reste réutilisable 120 s pour
+  la même opération exacte.
+- **Signature de la requête DAB (E3-5)** : limite connue. Ni le corps ni la chaîne
+  de requête ne sont couverts par `X-ATM-Signature` (seuls identifiant, horodatage,
+  nonce, méthode et chemin le sont) : un corps modifié en transit sur
+  `/auth/challenge` n'est pas détecté par cette signature. Le montant reste protégé
+  au débit par `X-Transaction-Signature`. La correction (SHA-256 du corps et chaîne
+  de requête dans la chaîne canonique) est liée au signeur du DAB, livré en phase 2.
 - **TLS/mTLS** : terminé par le proxy ; `scripts/generate_test_certs.sh` ne
   produit que des certificats locaux de démonstration.
 - **Secrets** : clés en variables d'environnement, en clair dans la mémoire du
@@ -269,8 +279,8 @@ Correspondance avec les noms demandés dans la répartition :
 
 ## 15. Handoff à l'étudiant 4
 
-Ce qui est stable et documenté : `docs/api.md`, `docs/openapi.json` (16 routes),
-les codes d'erreur, le flux TOTP, et le refus fail-closed sans clés.
+Ce qui est stable et documenté : `docs/api.md`, `docs/openapi.json` (19 chemins, 20 opérations),
+les codes d'erreur (format unique `{"detail":{"code","message"}}`), le flux TOTP, et le refus fail-closed sans clés.
 
 Points d'intégration à respecter côté interfaces :
 
@@ -285,7 +295,8 @@ Points d'intégration à respecter côté interfaces :
    côté interface ; `/verify` ne renvoie jamais de score.
 4. **Gérer les statuts** : `401` (reconnexion), `403` (rôle ou TOTP requis),
    `409` (défi/nonce/transaction déjà utilisés), `422` (signature ou gabarit
-   invalides), `429` (trop de tentatives), `503` (clés absentes).
+   invalides), `429` (trop de tentatives ; `fallback_required` oriente vers le
+   secours), `503` (clés absentes : `security_misconfigured`, sans nom de variable).
 5. **Images de démonstration** : `images/faces` et `images/fingerprints`
    (`face_XX` ↔ `finger_XX` pour la même personne) ; jamais de données réelles.
 6. **TLS** : le proxy nginx et le `docker-compose.yml` restent à produire côté

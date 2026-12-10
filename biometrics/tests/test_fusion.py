@@ -1,5 +1,8 @@
+import math
+
 import pytest
 
+from biometrics.config import FACE_THRESHOLD, FINGERPRINT_THRESHOLD, FUSION_THRESHOLD
 from biometrics.fusion.decision import make_decision
 from biometrics.fusion.score_fusion import fuse_scores
 from biometrics.fusion.score_normalization import normalize_score
@@ -45,3 +48,17 @@ def test_rejects_weak_fingerprint_despite_good_fusion():
         fingerprint_threshold=0.75,
         fusion_threshold=0.60,
     ) == "rejected"
+
+
+def test_decision_at_the_exact_thresholds_is_accepted():
+    """Boundary: the rule is >=, so scores equal to Tv, Te and Tf are accepted."""
+    assert make_decision(FACE_THRESHOLD, FINGERPRINT_THRESHOLD, FUSION_THRESHOLD) == "accepted"
+
+
+@pytest.mark.parametrize("face, fingerprint, final", [
+    (math.nextafter(FACE_THRESHOLD, 0), FINGERPRINT_THRESHOLD, FUSION_THRESHOLD),
+    (FACE_THRESHOLD, math.nextafter(FINGERPRINT_THRESHOLD, 0), FUSION_THRESHOLD),
+    (FACE_THRESHOLD, FINGERPRINT_THRESHOLD, math.nextafter(FUSION_THRESHOLD, 0)),
+])
+def test_decision_just_below_any_single_threshold_is_rejected(face, fingerprint, final):
+    assert make_decision(face, fingerprint, final) == "rejected"
