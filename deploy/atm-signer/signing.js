@@ -16,8 +16,15 @@ export function bodySha256(body) {
   return createHash('sha256').update(body).digest('hex');
 }
 
-export function signRequest(secret, atmId, timestamp, nonce, path, body) {
-  const canonical = [atmId, String(timestamp), nonce, 'POST', path, bodySha256(body)];
+// E3-5: the signature covers the whole request target, so a query string cannot
+// be added or changed after signing. No query = path only (same vector as before).
+export function requestTarget(path, query = '') {
+  return query ? `${path}?${query}` : path;
+}
+
+export function signRequest(secret, atmId, timestamp, nonce, path, body, query = '') {
+  const canonical = [atmId, String(timestamp), nonce, 'POST',
+    requestTarget(path, query), bodySha256(body)];
   if (canonical.some((part) => part.includes('\n'))) {
     throw new Error('Invalid signature field');
   }
@@ -50,14 +57,16 @@ export function transactionSignature(secret, atmId, body) {
   return createHmac('sha256', secret).update(digest, 'ascii').digest('hex');
 }
 
-export function newHeaders(config, path, body, now = Date.now()) {
+export function newHeaders(config, path, body, now = Date.now(), query = '') {
   const timestamp = String(Math.floor(now / 1000));
   const nonce = randomBytes(24).toString('hex');
   const headers = {
     'X-ATM-ID': config.atmId,
     'X-ATM-Timestamp': timestamp,
     'X-ATM-Nonce': nonce,
-    'X-ATM-Signature': signRequest(config.secret, config.atmId, timestamp, nonce, path, body),
+    'X-ATM-Signature': signRequest(
+      config.secret, config.atmId, timestamp, nonce, path, body, query,
+    ),
   };
   if (path === '/withdrawals/authorize') {
     headers['X-Transaction-Signature'] = transactionSignature(

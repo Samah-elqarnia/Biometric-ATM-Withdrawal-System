@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field, field_serializer
 
-from backend.app.schemas.client import format_amount
+from backend.app.schemas.client import format_amount, utc_timestamp
 
 
 class ChallengeIn(BaseModel):
@@ -22,6 +22,10 @@ class ChallengeOut(BaseModel):
     @field_serializer("amount")
     def _amount(self, value: Decimal) -> str:
         return format_amount(value)  # always "1000.00" (E2-11)
+
+    @field_serializer("expires_at")
+    def _dates(self, value: datetime) -> str:
+        return utc_timestamp(value)
 
 
 class VerificationOut(BaseModel):

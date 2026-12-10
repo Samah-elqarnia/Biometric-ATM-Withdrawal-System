@@ -71,9 +71,13 @@ def test_alternative_requires_two_actors_and_uses_same_rules(context, enrolled):
 def test_daily_limit_includes_prior_withdrawals(context, enrolled, sign):
     first = _request(context, enrolled, "400.00")
     assert _post(context, sign, first).status_code == 200
-    second = _request(context, enrolled, "400.00")
-    second["idempotency_key"] = "second-unique-key"
-    assert _post(context, sign, second).status_code == 409
+    # E2-10: 400 already spent + 400 > 700 is refused as soon as the second
+    # challenge is created, before any biometric or TOTP step.
+    second = context["http"].post(
+        "/auth/challenge", json={"identifier": enrolled["id"], "amount": "400.00"},
+    )
+    assert second.status_code == 409, second.text
+    assert second.json()["detail"]["code"] == "daily_limit_exceeded"
     context["db"].refresh(enrolled["account"])
     assert enrolled["account"].balance == Decimal("1100.00")
 

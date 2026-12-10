@@ -38,7 +38,7 @@ def test_c03_totp_incorrect(stack):
     valid = {stack.totp_code(c, k) for k in (-2, -1, 0, 1, 2)}
     wrong = next(f"{n:06d}" for n in range(123456, 999999) if f"{n:06d}" not in valid)
     t = stack.totp_verify(sid, wrong)
-    assert t.status_code == 401 and code_of(t) == "authentication_failed"
+    assert t.status_code == 401 and code_of(t) == "totp_invalid"
     assert stack.authorize(c, "1000.00", cid, sid).status_code == 403
     assert stack.balance(c) == INITIAL
 

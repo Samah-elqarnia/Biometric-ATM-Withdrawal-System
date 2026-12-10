@@ -2,10 +2,11 @@
 
 Each ATM holds a shared secret that never reaches the browser. A request is
 accepted only when the signature over ``atm id | timestamp | nonce | method |
-path | sha256(body)`` matches, the timestamp is inside the allowed clock skew and the nonce
-has not been seen before. The method and path make a signature captured on one
-endpoint useless on another, and the SHA-256 of the raw request body binds the
-signature to the exact bytes sent (E3-5): a body altered after signing is refused.
+target | sha256(body)`` matches, the timestamp is inside the allowed clock skew and the nonce
+has not been seen before. The method makes a signature captured on one endpoint
+useless on another, the target is the path plus ``?query`` when the request has a
+query string, and the SHA-256 of the raw request body binds the signature to the
+exact bytes sent (E3-5): a body or a query altered after signing is refused.
 """
 
 from __future__ import annotations
@@ -43,9 +44,16 @@ def body_sha256(body: bytes) -> str:
 
 def canonical_request(
     atm_id: str, timestamp: int | str, nonce: str, method: str, path: str,
-    body: bytes,
+    body: bytes, query: str = "",
 ) -> bytes:
-    parts = [atm_id, str(timestamp), nonce, method.upper(), path, body_sha256(body)]
+    """Sign the whole request target: ``path`` alone, or ``path?query``.
+
+    The query string is a separate argument so a caller can never sign a path
+    that already contains one. The ``?`` is added only when a query exists, so
+    a request without a query keeps the historical signature (no extra field).
+    """
+    target = f"{path}?{query}" if query else path
+    parts = [atm_id, str(timestamp), nonce, method.upper(), target, body_sha256(body)]
     if any("\n" in part for part in parts):
         raise AuthenticationError("ATM signature fields cannot contain newlines")
     return "\n".join(parts).encode("utf-8")
@@ -59,10 +67,11 @@ def sign_request(
     method: str,
     path: str,
     body: bytes,
+    query: str = "",
 ) -> str:
     return hmac.new(
         secret.encode("utf-8"),
-        canonical_request(atm_id, timestamp, nonce, method, path, body),
+        canonical_request(atm_id, timestamp, nonce, method, path, body, query),
         hashlib.sha256,
     ).hexdigest()
 
@@ -77,6 +86,7 @@ def verify_request(
     path: str,
     body: bytes,
     secret: str | None,
+    query: str = "",
     skew_seconds: int | None = None,
     now: float | None = None,
     nonces: "NonceManager | None" = None,
@@ -104,6 +114,7 @@ def verify_request(
     known = secret is not None
     expected = sign_request(
         secret if known else _DUMMY_SECRET, atm_id, sent_at, nonce, method, path, body,
+        query,
     )
     signature_ok = hmac.compare_digest(expected, signature.strip().lower())
     if not (known and signature_ok):

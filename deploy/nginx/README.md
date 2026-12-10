@@ -9,7 +9,7 @@ l'API partagent la meme origine HTTPS.
 | `/` | redirection 302 vers `/agency/` | |
 | `/agency/`, `/atm/` | fichiers statiques des builds Vite (`/usr/share/nginx/html/agency`, `/atm`) | repli `try_files $uri /<app>/index.html` pour recharger une route React |
 | `/api/...` (liste blanche) | backend FastAPI `backend:8000`, prefixe `/api` retire | routes du personnel |
-| `/api/atm/auth/challenge`, `/verify`, `/auth/totp/verify`, `/withdrawals/authorize` | ATM signer `atm-signer:8080`, prefixe `/api/atm` retire | `POST` seulement, sans query string |
+| `/api/atm/auth/challenge`, `/verify`, `/auth/totp/verify`, `/withdrawals/authorize` | ATM signer `atm-signer:8080`, prefixe `/api/atm` retire | `POST` seulement ; query string transmise et signee |
 | `/healthz` | reponse `200 ok` locale | sonde pour le Lot 4 |
 
 ## Fichiers
@@ -36,7 +36,7 @@ OpenAPI de FastAPI, active par defaut) n'est jamais exposee par accident.
   `GET /auth/me`, `POST /auth/approval`, `POST /enroll` (22 Mio), `GET /clients`,
   `GET /clients/{id}`, `GET /clients/{id}/transactions`, `POST /accounts/{id}/suspend|reactivate`,
   `PUT|DELETE /templates/{id}` (22 Mio), `POST /withdrawals/alternative`,
-  `GET /audit/events`, `GET /audit/integrity`, `GET /metrics`. Les identifiants sont limites a
+  `GET /audit/events`, `GET /audit/integrity`, `GET /metrics`, `GET /metrics/real`. Les identifiants sont limites a
   `[A-Za-z0-9_-]+` ; la methode est controlee par le backend (405 sinon). Les ancres utilisent `\z`
   (et non `$`, qui accepterait un saut de ligne final).
 - Refusees explicitement (403 JSON `forbidden`) : `/api/auth/challenge`, `/api/verify`,
@@ -45,12 +45,13 @@ OpenAPI de FastAPI, active par defaut) n'est jamais exposee par accident.
   avant la comparaison, donc refusees aussi.
 - Tout autre chemin (`/api/docs`, `/api/redoc`, `/api/openapi.json`, `/api/unknown`...) : 404 JSON
   `not_found`. `/api/atm/<autre>` : 404 ; methode autre que `POST` sur les quatre routes : 405
-  avec `Allow: POST` ; chaine de requete (`?x=1`) : 400 `bad_request`.
+  avec `Allow: POST` ; chaine de requete (`?x=1`) : transmise et couverte par la signature.
 
 Le signer recoit exactement `/auth/challenge`, `/verify`, `/auth/totp/verify`,
-`/withdrawals/authorize` (chemin fixe dans `proxy_pass`) : il signe le chemin que FastAPI verra.
-La query string est refusee plutot qu'ignoree : la signature HMAC ne la couvre pas et le
-signer exige `req.url` exact.
+`/withdrawals/authorize` (chemin fixe dans `proxy_pass`) : il signe la cible que FastAPI verra,
+chemin **et** chaine de requete (E3-5). nginx transmet la query telle quelle (aucun `$args`
+reconstruit) ; le signer la signe et la relaie. Une query ajoutee ou modifiee apres signature
+fait echouer le HMAC cote backend (401).
 
 ## Flux et protections
 
@@ -68,8 +69,11 @@ backend --TLS verify-full--> PostgreSQL
    = `backend` / `atm-signer` (SAN des certificats), TLS 1.2/1.3. Sans ce fichier nginx ne demarre
    pas. Certificats : `deploy/gen-internal-certs.sh` (AC distincte de celle du navigateur ; cle de
    l'AC detruite apres emission ; `gen-certs.sh` l'appelle). Aucun mode « sans verification »
-   n'existe. Pas de certificat client sur ces liens (pas de mTLS interne). Le backend -> PostgreSQL
-   est aussi en TLS (voir le README racine). Seul le port 80 de nginx (redirection) reste en HTTP.
+   n'existe. **mTLS interne** : nginx presente `/etc/nginx/internal-client/client.{crt,key}`
+   (`proxy_ssl_certificate`) au backend et au signer, qui l'exigent ; le signer et le backend
+   presentent le leur pour joindre le backend puis PostgreSQL (`sslcert`/`sslkey`,
+   `clientcert=verify-ca`). Le backend -> PostgreSQL est donc en TLS verifie et mutuel (voir le
+   README racine). Seul le port 80 de nginx (redirection) reste en HTTP.
    Preuve par le comportement (`deploy/compose-smoke.sh`, section 9) : un client TLS du conteneur
    nginx (busybox wget, `SSL_CERT_FILE` = la meme AC) joint backend et signer en HTTPS, est refuse
    en clair, refuse sans l'AC et refuse par IP (hors SAN) ; trois nginx jetables, avec le MEME
@@ -78,9 +82,10 @@ backend --TLS verify-full--> PostgreSQL
 3. Authentification HMAC du DAB : le signer ajoute `X-ATM-ID/Timestamp/Nonce/Signature` (et
    `X-Transaction-Signature` pour le retrait). C'est une authentification applicative, **pas** du
    chiffrement : le HMAC ne protege pas la confidentialite du corps.
-4. mTLS externe : **implemente seulement sur le listener 8443 des DAB** (hote `127.0.0.1:8444`, voir
-   la section dediee ci-dessous), avec une AC de test. Le listener public 443 n'exige aucun certificat
-   client ; il n'y a pas de mTLS sur les liens internes. Le mTLS s'ajoute au HMAC, il ne le remplace pas.
+4. mTLS : **externe** sur le listener 8443 des DAB (hote `127.0.0.1:8444`, voir la section dediee
+   ci-dessous) et **interne** entre nginx, le signer, le backend et PostgreSQL, avec des AC de test
+   distinctes. Le listener public 443 n'exige aucun certificat client. Le mTLS s'ajoute au HMAC, il
+   ne le remplace pas.
 
 En-tetes (sur `/api/` et `/api/atm/`) : `X-ATM-ID`, `X-ATM-Timestamp`, `X-ATM-Nonce`,
 `X-ATM-Signature`, `X-Transaction-Signature`, `Forwarded`, `X-Forwarded-Host`,
@@ -159,7 +164,7 @@ micro, geolocalisation desactives), `X-Frame-Options: DENY`, COOP/CORP `same-ori
 Un second bloc `server` ecoute sur `8443` (dans le conteneur) avec `ssl_verify_client on` : le
 certificat client est obligatoire et doit etre signe par `certs/client-ca.crt` (AC client de test).
 Il ne relaie **que** les quatre routes DAB (`/api/atm/auth/challenge`, `/verify`,
-`/auth/totp/verify`, `/withdrawals/authorize`, memes regles que sur 443 : POST seul, pas de query,
+`/auth/totp/verify`, `/withdrawals/authorize`, memes regles que sur 443 : POST seul, query signee,
 meme signer) ; tout autre chemin recoit 404 JSON. Le listener 443 est inchange (pas de certificat
 client, `/api/atm/*` reste accessible comme avant). Sans certificat, ou avec un certificat d'une
 autre AC, nginx repond 400 (ou la poignee de main echoue, selon le client et la version TLS) avant
@@ -203,6 +208,7 @@ docker build -f deploy/nginx/Dockerfile -t lot3-nginx .
 # 3. verification de la configuration
 docker run --rm -v "$PWD/deploy/nginx/certs:/etc/nginx/certs:ro" \
   -v "$PWD/deploy/internal-certs/ca.crt:/etc/nginx/internal-ca.crt:ro" \
+  -v "$PWD/deploy/internal-certs/nginx:/etc/nginx/internal-client:ro" \
   --add-host backend:127.0.0.1 --add-host atm-signer:127.0.0.1 lot3-nginx nginx -t
 # 4. execution : en pratique via Docker Compose (backend et signer en HTTPS, certificats internes).
 #    Hors Compose, backend et signer doivent repondre en HTTPS (SAN backend / atm-signer) sous ces noms.
@@ -232,11 +238,11 @@ Il affiche `[ok]`, `[FAIL]` ou `[skip]` et un bilan ; code de retour 0 si aucun 
 - Quiconque atteint `/api/atm/` obtient des requetes signees : le signer signe ce que le navigateur
   envoie et n'est pas une preuve d'identite materielle du DAB. Le backend reste l'autorite (defi,
   biometrie, TOTP, signature de transaction). `conf/atm-access.conf` permet de limiter par IP.
-- E3-5 corrige pour le corps : `X-ATM-Signature` couvre le SHA-256 du corps brut (pas la query,
-  refusee en amont).
+- E3-5 corrige : `X-ATM-Signature` couvre la cible (chemin et query) et le SHA-256 du corps brut.
 - Verification actuelle : `test_routing.sh` 292 reussis ; `deploy/compose-smoke.sh` 102 reussis.
-- Liens internes en HTTPS verifie (AC interne de test, pas de mTLS interne) ; mTLS externe seulement sur le listener 8443 des DAB, avec une AC de test
-  (voir la section dediee) ; le listener 443 n'exige aucun certificat client.
+- Liens internes en HTTPS verifie et mutuel (mTLS, AC interne de test : nginx, backend, atm-signer,
+  PostgreSQL) ; mTLS externe sur le listener 8443 des DAB, avec une AC de test distincte (voir la
+  section dediee) ; le listener 443 n'exige aucun certificat client.
 - Journal d'erreurs : peut contenir des query strings (voir plus haut).
 - Certificat de test, pas de HSTS, pas de limitation fine par utilisateur (limiteurs par IP, qui
   peuvent regrouper des postes derriere un meme NAT ou la passerelle Docker).

@@ -54,11 +54,21 @@ def test_each_atm_refusal_is_audited_with_its_code(context, enrolled, sign):
     account.balance = Decimal("1500.00")
     db.commit()
 
-    refused({**_request(context, enrolled, "800.00"), "idempotency_key": "limit-key-01"},
-            409, "daily_limit_exceeded")
+    # E2-10: a challenge above the daily limit is refused at creation, so the
+    # debit-time refusal needs a limit that drops after the challenge exists.
+    limit_payload = {
+        **_request(context, enrolled, "300.00"), "idempotency_key": "limit-key-01",
+    }
+    account.daily_limit = Decimal("250.00")
+    db.commit()
+    refused(limit_payload, 409, "daily_limit_exceeded")
 
+    account.daily_limit = Decimal("1500.00")
+    db.commit()
     high = {**_request(context, enrolled, "1000.00"), "idempotency_key": "totp-key-0001"}
     refused(high, 403, "totp_required")
+    account.daily_limit = Decimal("700.00")
+    db.commit()
 
     account.status = "suspended"
     db.commit()

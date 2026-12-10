@@ -15,6 +15,12 @@ def extract_fingerprint_embedding(fingerprint_image: bytes) -> np.ndarray:
     Descripteurs d'un bloc : cos(2θ) et sin(2θ) pondérés par la cohérence (champ
     d'orientation, peu sensible à un décalage), moyenne et écart-type de l'image
     améliorée par banc de Gabor (écart-type centré sur 1).
+
+    Limite déclarée (E1-3) : le gabarit est un **vecteur de caractéristiques de
+    blocs**, sans détection de minuties, sans appariement de minuties et sans
+    débruitage dédié. La répartition du travail accepte « minuties ou vecteur de
+    caractéristiques » ; ce choix doit être dit, il ne prétend pas à un système
+    AFIS. La version du gabarit est ``FINGERPRINT_TEMPLATE_VERSION``.
     """
     image = preprocess_fingerprint(fingerprint_image)
     assess_fingerprint_quality(image)

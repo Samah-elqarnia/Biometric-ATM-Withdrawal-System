@@ -1,12 +1,13 @@
 """E2-3: at most 3 biometric failures PER CLIENT in a window, then branch fallback."""
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import select
 
 from backend.app.main import app
-from backend.app.models import AuditEvent, AuthChallenge, Client
+from backend.app.models import Account, AuditEvent, AuthChallenge, Client
 from backend.app.security_boundary import Actor, get_actor
 from backend.app.services.audit_service import verify_stored_chain
 from backend.app.tests.test_enrollment import _data, _files
@@ -125,6 +126,13 @@ def test_client_a_blocked_does_not_block_client_b(context, enrolled):
     _assert_fallback(_new_challenge(context, enrolled))
     other = http.post("/enroll", data=_data("TEST-OTHER-B"), files=_files())
     assert other.status_code == 201
+    # E2-10: the balance is checked when the challenge is created; a fresh
+    # demo account starts at DEMO_INITIAL_BALANCE (0.00 in tests).
+    other_account = context["db"].scalar(select(Account).where(
+        Account.client_id == other.json()["client_id"]
+    ))
+    other_account.balance = Decimal("500.00")
+    context["db"].commit()
     response = http.post(
         "/auth/challenge", json={"identifier": other.json()["client_id"], "amount": "100.00"},
     )
