@@ -48,6 +48,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     # no templates, no raw audit events.
     Role.ADMIN: frozenset({
         Permission.VIEW_METRICS,
+        Permission.VIEW_CONFIG,
     }),
 }
 

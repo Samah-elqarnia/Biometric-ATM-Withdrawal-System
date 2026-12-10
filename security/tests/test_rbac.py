@@ -20,6 +20,8 @@ def test_supervisor_auditor_and_admin_hold_their_extra_permissions():
     assert has_permission(Role.AUDITOR, Permission.VIEW_AUDIT)
     assert not has_permission(Role.ADMIN, Permission.VIEW_AUDIT)
     assert has_permission(Role.ADMIN, Permission.VIEW_METRICS)
+    assert has_permission(Role.ADMIN, Permission.VIEW_CONFIG)
+    assert not has_permission(Role.SUPERVISOR, Permission.VIEW_CONFIG)
 
 
 def test_unknown_role_has_no_permission_and_is_rejected():
@@ -42,7 +44,7 @@ EXPECTED = {
         Permission.SUSPEND_ACCOUNT, Permission.ISSUE_APPROVAL,
     },
     Role.AUDITOR: {Permission.VIEW_AUDIT},
-    Role.ADMIN: {Permission.VIEW_METRICS},
+    Role.ADMIN: {Permission.VIEW_METRICS, Permission.VIEW_CONFIG},
 }
 
 

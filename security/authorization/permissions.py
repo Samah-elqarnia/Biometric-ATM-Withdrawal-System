@@ -14,3 +14,4 @@ class Permission(str, Enum):
     ISSUE_APPROVAL = "issue_approval"
     EXECUTE_ALTERNATIVE = "execute_alternative"
     VIEW_METRICS = "view_metrics"
+    VIEW_CONFIG = "view_config"

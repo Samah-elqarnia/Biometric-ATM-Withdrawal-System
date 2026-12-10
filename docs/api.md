@@ -12,7 +12,7 @@ répond 503 « sécurité non intégrée » : l'authentification est réelle et
 | `agent` | `enroll_client`, `view_clients`, `execute_alternative` | `/enroll`, `/clients*`, `/withdrawals/alternative` (exécution, avec l'approbation d'un superviseur) |
 | `supervisor` | `enroll_client`, `view_clients`, `manage_templates`, `suspend_account`, `issue_approval` | `/enroll`, `/clients*`, `/accounts/{id}/suspend` et `/reactivate`, `PUT`/`DELETE /templates/{id}`, `/auth/approval` |
 | `auditor` | `view_audit` | `/audit/events`, `/audit/integrity` **uniquement** |
-| `admin` | `view_metrics` | `/metrics` **uniquement** (aucun accès aux clients, aux gabarits ni au journal) |
+| `admin` | `view_metrics`, `view_config` | `/metrics`, `/admin/status` **uniquement** (aucun accès aux clients, aux gabarits ni au journal) |
 | tout rôle du personnel | — (jeton valide seulement) | `GET /auth/me`, `POST /auth/logout` (E3-6 : la session de l'appelant ; seules exceptions, explicites, au test de dérive) |
 
 `/auth/login` renvoie `role` parmi `agent`, `supervisor`, `auditor`, `admin`.
@@ -139,6 +139,7 @@ et `X-ATM-Signature` vaut
 | `GET /audit/events?limit=&offset=` | — | événements signés, ordre d'append | **auditeur** |
 | `GET /audit/integrity` | — | `{valid,checked,broken_event_id,reason}` ; 503 `security_misconfigured` sans `AUDIT_HMAC_KEY` | **auditeur** |
 | `GET /metrics` | — | évaluation synthétique hors production | admin, `ENABLE_EVALUATION_METRICS=1` |
+| `GET /admin/status` | — | état technique en lecture seule : `{version,thresholds{face,fingerprint,fusion,fusion_weight},rate_limits{login_max_attempts,login_window_seconds},features{ENABLE_IDENTIFICATION},database("ok"/"ko"),counts{active_clients,active_templates}}` ; ni secret, ni donnée personnelle, ni identifiant ; non relayé côté DAB | admin |
 
 `totp_uri` n'est renvoyé **qu'une fois**, à l'enrôlement ; le secret est stocké
 chiffré (AES-256-GCM, enveloppe `BTM1`) et n'est jamais relu en clair par une
