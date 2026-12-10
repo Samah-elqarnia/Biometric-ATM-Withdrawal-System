@@ -1,10 +1,20 @@
 # Parcours navigateur (scénario I) : procédure manuelle
 
-**Statut : Non exécuté.** Raison : aucun outil de pilotage de navigateur (Playwright, Selenium,
-Puppeteer) n'est installé dans l'environnement de développement, et le lot interdit d'ajouter une
-dépendance non épinglée. Un navigateur graphique existe sur le poste, mais personne ne l'a piloté
-pour ce lot : **aucun résultat n'est déclaré**. Les tests Vitest des deux applications
-(`frontend/*/tests`) sont des tests de composants, pas des parcours de bout en bout.
+**Statut de cette procédure manuelle : non exécutée.** Personne n'a déroulé à la main les tableaux
+ci-dessous : leurs colonnes « Résultat » restent « Non exécuté » et aucun résultat n'y est déclaré.
+
+**Parcours automatisés (ajoutés ensuite) :** le dépôt contient un projet Playwright (Chromium
+headless), `e2e/`, dont `e2e/tests/parcours.spec.js` définit 8 tests :
+S1 connexion agent ; S2 création de client avec consentement obligatoire ; S3 enrôlement visage +
+empreinte ; S4 retrait DAB réussi ; S5a biométrie refusée puis orientation vers l'agence ;
+S5b secours avec approbation du superviseur ; S6 révocation et suppression par le superviseur ;
+S6b un client révoqué ou supprimé ne retire plus au DAB. Ils recouvrent les parcours I1 à I3
+ci-dessous, à l'exception du QR TOTP rechargé (I1.3), de l'onglet Réseau (I1.7), du journal d'audit
+et des déconnexions (I3.4 et I3.5). Les 17 captures de `docs/captures/` (`e2e_*.png`) proviennent de ces tests.
+Le dépôt ne conserve pas de journal d'exécution : la commande de lancement est dans `README.md`
+(section « Tests de bout en bout (e2e) »). **Ces tests ne sont pas lancés par la CI.**
+Les tests Vitest des deux applications (`frontend/*/tests`) sont des tests de composants, pas des
+parcours de bout en bout.
 
 Les trois parcours ci-dessous sont à dérouler à la main sur une pile neuve (voir `README.md`),
 en HTTPS avec le certificat de TEST (`deploy/nginx/certs/ca.crt`, à faire approuver par le
@@ -55,5 +65,5 @@ for n,i,c in (('enr',101,1000),('ok',101,1001),('ko',155,1)):
 ## Autres parcours du scénario I (hors des trois prioritaires)
 
 Retrait avec TOTP, consultation de l'audit, vérification d'intégrité, expiration de session :
-**Non exécuté** (même raison). Côté API, ils sont couverts par les scénarios C, D et H de la suite
+**Non exécuté** côté interface (aucun test Playwright ne les couvre). Côté API, ils sont couverts par les scénarios C, D et H de la suite
 automatisée (`tests/integration/`), pas côté interface.
