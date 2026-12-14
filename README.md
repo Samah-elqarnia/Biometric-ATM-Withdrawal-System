@@ -141,7 +141,8 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider secu
 (cd frontend/atm-interface && npm ci && npm test)   # 225 tests
 (cd deploy/atm-signer && npm test)                  # 13 tests
 # Fumée de la pile Compose (pile démarrée) : HTTPS, parcours complet, refus, 429, secours,
-# audit, isolation réseau, X-Forwarded-For forgé ; code de retour non nul au premier échec (102 contrôles)
+# audit, isolation réseau, X-Forwarded-For forgé ; images SMOKE_* fournies par l'opérateur
+# (voir ci-dessous) ; code de retour non nul au premier échec (102 contrôles)
 deploy/compose-smoke.sh
 # Routage nginx seul (démarre ses propres conteneurs lot3-*, ports 8081/8443/9080/9081/9443/9444 : arrêter la
 # pile Compose avant ; backend/signer de l'hôte sur 8000/8080 derrière un relais TLS jetable ;
@@ -149,17 +150,23 @@ deploy/compose-smoke.sh
 deploy/nginx/test_routing.sh
 ```
 
+Le script de fumée attend huit chemins de fichiers locaux : `SMOKE_A_ENR_FACE`,
+`SMOKE_A_ENR_FP`, `SMOKE_A_VER_FACE`, `SMOKE_A_VER_FP`, `SMOKE_B_ENR_FACE`,
+`SMOKE_B_ENR_FP`, `SMOKE_BAD_FACE`, `SMOKE_BAD_FP`. La paire A_VER doit correspondre
+à A_ENR ; BAD doit venir d'une autre identité. Le script ne crée aucune image.
+
 ### Tests de bout en bout (e2e)
 
 Projet Playwright (Chromium headless) dans `e2e/`, hors CI par défaut. Il pilote le portail agence et
 le DAB sur la **pile Compose réelle** (HTTPS) pour 8 tests : connexion agent, création de client
 avec consentement, enrôlement visage + empreinte, retrait DAB réussi, échec biométrique puis
 « Rendez-vous à l'agence » (et secours avec approbation du superviseur), révocation / suppression par
-le superviseur. Données fictives, captures synthétiques (`deploy/make-demo-fixtures.py`).
+le superviseur. Les images de visage et d'empreinte sont fournies explicitement au lancement ;
+les tests e2e ne génèrent pas de captures.
 
 Prérequis : pile démarrée et saine (`deploy/gen-env.sh`, `docker compose up -d --build`, pile neuve de
-préférence), Node 20+, et un Python avec numpy et Pillow important le dépôt (`.venv` du dépôt, sinon
-`E2E_PYTHON=python3`). Les comptes fictifs (`agent1`, `supervisor1`) partagent le mot de passe de
+préférence), Node 20+, et des images de test autorisées fournies par l'opérateur. Les comptes fictifs
+(`agent1`, `supervisor1`) partagent le mot de passe de
 `SEED_STAFF_PASSWORD`, lu à l'exécution dans `.env` (ou dans `E2E_STAFF_PASSWORD`) : il n'est ni
 affiché ni écrit.
 
@@ -170,8 +177,16 @@ npx playwright install chromium # navigateur, hors dépôt (~/.cache/ms-playwrig
 npx playwright test             # 8 tests, environ 15 s
 ```
 
+Pour les parcours biométriques (S3 à S6), définir huit chemins vers des fichiers image locaux :
+`E2E_A_ENROLL_FACE`, `E2E_A_ENROLL_FINGERPRINT`, `E2E_A_VERIFY_FACE`,
+`E2E_A_VERIFY_FINGERPRINT`, `E2E_B_ENROLL_FACE`, `E2E_B_ENROLL_FINGERPRINT`,
+`E2E_OTHER_FACE`, `E2E_OTHER_FINGERPRINT`. Les images de vérification A doivent
+correspondre au client A ; les images OTHER doivent appartenir à une autre identité.
+Les fichiers restent locaux et ne sont pas ajoutés au dépôt. Sans ces chemins, S1 et S2
+restent exécutables séparément ; S3 à S6 dépendent des images et des clients enrôlés.
+
 Variables : `E2E_BASE_URL` (défaut `https://<PUBLIC_HOST>:<PUBLIC_HTTPS_PORT>` lus dans `.env`),
-`E2E_ENV_FILE`, `E2E_STAFF_PASSWORD`, `E2E_PYTHON`, `E2E_SHOT_DIR` (défaut `docs/captures/`, une
+`E2E_ENV_FILE`, `E2E_STAFF_PASSWORD`, `E2E_SHOT_DIR` (défaut `docs/captures/`, une
 capture `e2e_*.png` par étape clé). Limites : le certificat de TEST n'est pas approuvé par Chromium
 (`ignoreHTTPSErrors`, pile locale uniquement) ; les tests créent des clients `E2E-...` et débitent leurs
 comptes fictifs (à lancer sur une base jetable) ; la liste des clients est parcourue page par page

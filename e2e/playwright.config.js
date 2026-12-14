@@ -12,7 +12,6 @@ module.exports = defineConfig({
   workers: 1,
   retries: 0,
   reporter: [['list']],
-  globalSetup: require.resolve('./tests/global-setup'),
   outputDir: './test-results',
   use: {
     baseURL: baseUrl(),

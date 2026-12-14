@@ -22,15 +22,11 @@ navigateur ou à accepter explicitement pour ce site de démonstration). Donnée
 Pour chaque étape, noter le résultat observé dans la colonne « Résultat » (réussi / échoué) avec
 la date et le nom de la personne qui l'a exécuté. Mot de passe des comptes fictifs :
 `deploy/gen-env.sh --show-demo-credentials` (comptes `agent1`, `supervisor1`, `auditor1`, `admin1`).
-Les captures synthétiques se génèrent avec :
-
-```bash
-PYTHONPATH=. .venv/bin/python -c "
-from biometrics.evaluation.experiments import generate_capture as g
-for n,i,c in (('enr',101,1000),('ok',101,1001),('ko',155,1)):
-    for m,s in (('face','visage'),('fingerprint','empreinte')):
-        open(f'/tmp/{n}_{s}.png','wb').write(g(i,c,m))"
-```
+Préparer des images de visage et d'empreinte autorisées pour l'enrôlement, une seconde
+capture des mêmes modalités pour la vérification, et des images d'une autre identité pour
+le refus. Dans les tableaux ci-dessous, `enr_*`, `ok_*` et `ko_*` désignent ces fichiers
+locaux ; le dépôt ne les génère pas. Les seuils ont été calibrés sur des textures
+synthétiques : les résultats attendus avec d'autres images restent à vérifier.
 
 ## I1. Retrait nominal accepté
 

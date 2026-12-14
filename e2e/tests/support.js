@@ -46,7 +46,16 @@ async function shot(page, name) {
   await page.screenshot({ path: path.join(SHOT_DIR, `e2e_${name}.png`), fullPage: true });
 }
 
-const fixture = (name) => path.join(process.env.E2E_FIXTURES, name);
+function biometricImage(name) {
+  const variable = `E2E_${name}`;
+  const configured = process.env[variable];
+  if (!configured) throw new Error(`${variable} must point to a face or fingerprint image.`);
+  const file = path.resolve(configured);
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    throw new Error(`${variable} must point to an existing file: ${file}`);
+  }
+  return file;
+}
 const uniqueCnie = (tag) => `E2E-${tag}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
 
-module.exports = { baseUrl, staffPassword, sanitized, shot, fixture, uniqueCnie, REPO };
+module.exports = { baseUrl, staffPassword, sanitized, shot, biometricImage, uniqueCnie, REPO };

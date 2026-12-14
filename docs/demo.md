@@ -1,10 +1,10 @@
 # Démonstration : retrait sans carte par authentification biométrique multimodale
 
 Ce document permet de rejouer la démonstration du prototype sans avoir jamais utilisé le projet.
-Tout est **fictif** : clients, comptes, soldes et retraits sont inventés, la biométrie est
-**synthétique** (images de texture générées par le code du projet, ni vrais visages ni vraies
-empreintes, aucun modèle de reconnaissance faciale), les certificats sont des **certificats de
-test**. Ce prototype ne revendique aucune conformité réglementaire.
+Clients, comptes, soldes et retraits sont **fictifs**. Les images de visage et d'empreinte
+sont fournies séparément par l'opérateur ; le dépôt ne contient plus de captures de
+démonstration générées. Les certificats sont des **certificats de test**. Ce prototype ne
+revendique aucune conformité réglementaire.
 
 ## Légende de vérification
 
@@ -12,7 +12,9 @@ Chaque résultat attendu porte l'une de ces mentions.
 
 - **Vérifié (API)** : l'étape a été exécutée sur la pile Docker Compose réelle avec les mêmes
   appels HTTP que ceux des interfaces (curl, avec le certificat de test, via nginx), le
-  9 décembre 2026. Les codes HTTP et les réponses indiquées sont ceux qui ont été observés.
+  9 décembre 2026 avec les anciennes captures synthétiques. Les codes HTTP et les réponses
+  indiquées sont ceux qui ont été observés à cette date ; avec d'autres images, la décision
+  biométrique doit être vérifiée à nouveau.
 - **Vérifié (tests)** : étape couverte par la suite `tests/integration/`, exécutée pour ce document.
 - **Non vérifié (navigateur)** : l'étape se fait dans l'interface web ; aucun navigateur n'a été
   piloté pour ce document. Les libellés des écrans proviennent du code source des interfaces, pas
@@ -23,8 +25,8 @@ Chaque résultat attendu porte l'une de ces mentions.
 - Linux (ou tout poste où le shell `bash` et Docker fonctionnent), avec :
   - Docker et Docker Compose v2 (`docker compose`), l'utilisateur pouvant lancer `docker` ;
   - `openssl` et `curl` ;
-  - Python 3.12 avec un environnement `.venv` à la racine du dépôt (pour générer les captures
-    synthétiques, calculer un code TOTP et lancer les tests d'intégration) ; sa création est
+  - Python 3.12 avec un environnement `.venv` à la racine du dépôt (pour calculer un code TOTP
+    et lancer les tests d'intégration) ; sa création est
     décrite dans `backend/README.md` (`python -m pip install -r biometrics/requirements.txt -r
     backend/requirements.txt -r security/requirements.txt` puis `python -m pip install -e .`) ;
   - un navigateur récent pour les interfaces web.
@@ -117,45 +119,19 @@ N'affichez ni ne photographiez cette valeur pendant une capture d'écran.
 | `auditor1` | auditeur | journal d'audit (lecture seule) et intégrité |
 | `admin1` | administrateur | métriques (désactivées par défaut) |
 
-## 5. Fixtures synthétiques : origine et génération
+## 5. Images du visage et de l'empreinte
 
-Les « photos » de la démonstration sont des PNG 128 x 128 en niveaux de gris produits par la
-fonction `generate_capture` de `biometrics/evaluation/experiments.py` (étudiant 1) : une texture de
-base déterminée par une graine d'identité (pour l'empreinte : un champ de crêtes sinusoïdal orienté, avec orientation et fréquence propres à l'identité, exigé par le contrôle qualité des crêtes), plus un bruit déterminé par une graine de capture. Les graines sont celles des essais de l'évaluation (A et B : deux premières identités de la partie test, enrôlement = capture 0, retrait = capture 1 ; « inconnu » : dernière identité de test) ; l'ancien choix (101, 102, 155) tombait, pour le client A, dans la queue de la distribution (empreinte 0.8803 < Te). Deux
-captures de la **même** identité se ressemblent (score élevé), deux identités différentes non.
-Aucune donnée personnelle ni jeu de données externe n'intervient. Le script
-`deploy/make-demo-fixtures.py` les écrit sans modifier ce code :
+Le dépôt ne fournit plus les dix captures de démonstration ni leur générateur. Les interfaces
+demandent toujours une image de visage et une image d'empreinte à l'enrôlement et à la
+vérification. Fournissez des images de test autorisées par l'opérateur, conservées localement.
+Pour vérifier le client A, utilisez une autre capture des mêmes modalités ; pour vérifier le
+refus, utilisez des images d'une autre identité. Les seuils actuels proviennent d'une évaluation
+synthétique et ne garantissent pas le résultat avec ces images. Les parcours ci-dessous décrivent
+les résultats attendus, à confirmer avec le jeu d'images choisi.
 
-```bash
-PYTHONDONTWRITEBYTECODE=1 .venv/bin/python deploy/make-demo-fixtures.py
-# autre dossier : ... deploy/make-demo-fixtures.py /chemin/dossier
-```
-
-Par défaut les fichiers vont dans le dossier temporaire du système
-(`/tmp/atm-demo-fixtures` sous Linux), hors du dépôt ; `*.png` est de toute façon ignoré par git.
-Les fichiers sont identiques à chaque exécution (graines fixes). **Vérifié** : le script écrit
-10 fichiers (code de retour 0).
-
-| Fichiers (`..._visage.png` et `..._empreinte.png`) | Graine d'identité | Usage |
-|---|---|---|
-| `clientA_enrolement_*` | 120 (indice 20 de l'évaluation, capture 0) | enrôlement du client A |
-| `clientA_retrait_*` | 120 (capture 1) | retrait du client A (même identité : acceptation attendue) |
-| `clientB_enrolement_*` | 121 (indice 21, capture 0) | enrôlement du client B |
-| `clientB_retrait_*` | 121 (capture 1) | retrait du client B (acceptation attendue) |
-| `inconnu_*` | 139 (indice 39, capture 1) | identité différente : refus attendu |
-
-**Détection de visage (`FACE_DETECTION`).** Ces « photos » sont des textures : un vrai détecteur
-n'y trouve aucun visage. La détection (cascade Haar OpenCV, R-057) est donc **désactivée par
-défaut** (`FACE_DETECTION=off`, visible dans `GET /admin/status`, `features.FACE_DETECTION`) et la
-démonstration fonctionne telle quelle. Avec `FACE_DETECTION=required` toutes les captures de ce
-tableau sont refusées (422 `FACE_NOT_DETECTED`) : ce mode est réservé à des photos réelles, avec un seul
-visage (deux visages : 422 `MULTIPLE_FACES`). Le gabarit visage est `face-lbphog-v1` ; les gabarits
-enrôlés avant le lot L1 (`face-demo-v1`) sont invalides et doivent être ré-enrôlés. Seuils démo :
-Tv = 0.9781, Te = 0.9072, Tf = 0.9378 (scores visage compressés près de 1, voir
-`biometrics/README.md`).
-
-Dans les fenêtres de sélection de fichiers des interfaces, ouvrez ce dossier. Ne téléversez jamais
-de vraie photo ni de vraie empreinte.
+Le détecteur de visage est désactivé par défaut (`FACE_DETECTION=off`). Avec
+`FACE_DETECTION=required`, une image sans visage ou avec plusieurs visages est refusée. Voir
+`biometrics/README.md` pour les limites des modèles et des seuils.
 
 ## 6. Paramètres et montants
 
@@ -182,8 +158,8 @@ et 5 ; **B** (CNIE `DEMO-B1`, prénom Bob) pour les scénarios 6 et 7. Utilisez 
 de ce type, jamais une vraie. Ordre à respecter : le compteur d'échecs du scénario 6 doit
 partir d'un client sans refus récent.
 
-Avant de commencer : générer les fixtures (section 5) et lire le mot de passe du personnel
-(section 4).
+Avant de commencer : préparer les images de visage et d'empreinte (section 5) et lire le mot
+de passe du personnel (section 4).
 
 ### Scénario 1. Connexion agent, création du client, consentement
 
@@ -220,13 +196,14 @@ Résultats attendus :
 ### Scénario 2. Enrôlement du visage et de l'empreinte
 
 1. Suite du scénario 1 : « Continuer vers la capture biométrique ».
-2. Écran « Enrôlement : captures biométriques (étape 2 sur 2) » : « Image du visage » =
-   `clientA_enrolement_visage.png`, « Image de l'empreinte » = `clientA_enrolement_empreinte.png`.
+2. Écran « Enrôlement : captures biométriques (étape 2 sur 2) » : fournir les images de visage
+   et d'empreinte prévues pour le client A.
 3. « Enrôler le client ».
 4. Une fenêtre « Second facteur du client (TOTP) » affiche un **QR code, une seule fois** : le
    scanner avec une application d'authentification (téléphone) puis « J'ai remis le code au client :
    fermer ». Il ne sera plus jamais consultable (ni à l'écran, ni sur la fiche).
-5. Répéter les scénarios 1 et 2 pour le client B (`DEMO-B1`, `Bob`, fichiers `clientB_enrolement_*`).
+5. Répéter les scénarios 1 et 2 pour le client B (`DEMO-B1`, `Bob`, autres images de visage
+   et d'empreinte).
    Il n'est pas nécessaire de scanner son QR.
 
 Résultats attendus :
@@ -245,13 +222,14 @@ Résultats attendus :
 
 **Variante sans téléphone** (pour obtenir un code TOTP sans scanner le QR) : enrôler un client par
 l'API et calculer son code avec le module TOTP du projet, sans jamais afficher le secret. Le script
-suivant crée un client `DEMO-C1` (avec les images du client A, car le contrôle porte sur
-l'identité des images) et affiche le code TOTP courant ; l'URI contenant le secret n'est écrite que
+suivant crée un client `DEMO-C1` avec les chemins d'images indiqués par `FACE_ENROLL` et
+`FP_ENROLL`, et affiche le code TOTP courant ; l'URI contenant le secret n'est écrite que
 dans un dossier temporaire privé, supprimé à la fin. **Vérifié (API)** : enrôlement 201, code à
 6 chiffres affiché.
 
 ```bash
-CA=deploy/nginx/certs/ca.crt; FX=/tmp/atm-demo-fixtures
+CA=deploy/nginx/certs/ca.crt
+FACE_ENROLL=/chemin/vers/visage.png; FP_ENROLL=/chemin/vers/empreinte.png
 WORK=$(mktemp -d); chmod 700 "$WORK"; trap 'rm -rf "$WORK"' EXIT
 PW=$(grep -m1 '^SEED_STAFF_PASSWORD=' .env | cut -d= -f2-)
 TOKEN=$(curl -sS --cacert $CA -X POST -H 'Content-Type: application/json' \
@@ -261,8 +239,8 @@ curl -sS --cacert $CA -o "$WORK/enroll.json" -w 'enroll=%{http_code}\n' -X POST 
   -H "Authorization: Bearer $TOKEN" --form-string first_name=Carole --form-string last_name=Demo \
   --form-string cnie=DEMO-C1 --form-string phone=0600000000 --form-string email=demo@example.test \
   --form-string consent=true \
-  -F "face_image=@$FX/clientA_enrolement_visage.png;type=image/png" \
-  -F "fingerprint_image=@$FX/clientA_enrolement_empreinte.png;type=image/png" \
+  -F "face_image=@$FACE_ENROLL;type=image/png" \
+  -F "fingerprint_image=@$FP_ENROLL;type=image/png" \
   https://localhost:8443/api/enroll
 PYTHONPATH=. .venv/bin/python -W ignore -c '
 import json, sys, urllib.parse as u
@@ -283,8 +261,8 @@ DAB : <https://localhost:8443/atm/>.
 1. « Commencer ». Écran « Identification » : saisir la CNIE `DEMO-A1` (le champ accepte la CNIE ou
    l'identifiant client ; la saisie est masquée).
 2. « Choisissez une opération » : « Retrait d'espèces ». « Montant du retrait » : **500 DH**.
-3. « Vérification biométrique » : visage `clientA_retrait_visage.png`, empreinte
-   `clientA_retrait_empreinte.png`, valider (dans les 120 s).
+3. « Vérification biométrique » : fournir les nouvelles images de visage et d'empreinte du
+   client A, puis valider (dans les 120 s).
 4. « Confirmation » : confirmer le retrait.
 
 Résultats attendus :
@@ -325,9 +303,8 @@ Résultats attendus (**Vérifié (API)**) :
 
 ### Scénario 5. Refus d'une modalité incorrecte
 
-Sur le client A, retrait de **100 DH** : fournir le **bon visage** `clientA_retrait_visage.png`
-mais l'empreinte `inconnu_empreinte.png`. Puis recommencer avec `inconnu_visage.png` et la bonne
-empreinte.
+Sur le client A, retrait de **100 DH** : fournir son visage mais l'empreinte d'une autre
+identité. Puis recommencer avec le visage d'une autre identité et son empreinte.
 
 Résultats attendus :
 
@@ -340,8 +317,9 @@ Résultats attendus :
 
 ### Scénario 6. Échecs répétés et orientation vers l'agence
 
-Sur le client B, trois retraits successifs de **200 DH** avec `inconnu_visage.png` et
-`inconnu_empreinte.png` (un nouveau défi à chaque tentative). Tentative suivante : nouveau défi.
+Sur le client B, trois retraits successifs de **200 DH** avec des images de visage et
+d'empreinte d'une autre identité (un nouveau défi à chaque tentative). Tentative suivante :
+nouveau défi.
 
 Résultats attendus (**Vérifié (API)**) :
 
@@ -452,7 +430,6 @@ docker compose -p atmdemo down            # arrêt, données conservées (relanc
 ```bash
 docker compose -p atmdemo down -v         # supprime conteneurs, réseaux ET volume du projet atmdemo
 rm -f .env                                # optionnel : nouveaux secrets au prochain deploy/gen-env.sh
-rm -rf /tmp/atm-demo-fixtures             # optionnel : fixtures (régénérables)
 ```
 
 `-p atmdemo` limite l'action à ce projet : n'utilisez aucune commande de nettoyage global de

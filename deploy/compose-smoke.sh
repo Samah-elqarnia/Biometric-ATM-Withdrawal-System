@@ -4,9 +4,10 @@
 #   deploy/compose-smoke.sh
 #
 # Prerequis : pile demarree (docker compose up -d, tous les services healthy), .env present,
-# certificats de test (deploy/nginx/gen-certs.sh et deploy/gen-internal-certs.sh), curl, openssl, docker, et un python avec le
-# depot importable (par defaut .venv/bin/python, sinon python3 ; variable PYTHON) pour generer
-# des captures SYNTHETIQUES et calculer le code TOTP. Aucun secret en dur : lu dans .env (jamais
+# certificats de test (deploy/nginx/gen-certs.sh et deploy/gen-internal-certs.sh), curl, openssl,
+# docker et un Python avec le depot importable (par defaut .venv/bin/python, sinon python3 ;
+# variable PYTHON) pour calculer le code TOTP. Les images de visage et d'empreinte sont fournies par l'operateur.
+# Aucun secret en dur : lu dans .env (jamais
 # affiche). Le script ne cree que des clients fictifs (CNIE SMOKE-...) dans la base de
 # DEMONSTRATION et n'ecrit que dans un repertoire temporaire jetable. Il ne contourne aucune
 # protection. Code de retour : 0 si toutes les assertions passent, 1 sinon, 2 si un prerequis manque.
@@ -37,6 +38,12 @@ NGINX_IP="${NGINX_IP:-$(envval NGINX_IP)}"; NGINX_IP="${NGINX_IP:-172.28.10.10}"
 METRICS="${ENABLE_EVALUATION_METRICS:-$(envval ENABLE_EVALUATION_METRICS)}"; METRICS="${METRICS:-0}"
 INITIAL_BALANCE="${DEMO_INITIAL_BALANCE:-$(envval DEMO_INITIAL_BALANCE)}"; INITIAL_BALANCE="${INITIAL_BALANCE:-5000.00}"
 [ -n "$STAFF_PASSWORD" ] || { echo "SEED_STAFF_PASSWORD absent de $ENVFILE" >&2; exit 2; }
+for name in A_ENR A_VER B_ENR BAD; do
+  for modality in FACE FP; do
+    variable="SMOKE_${name}_${modality}"
+    [ -f "${!variable:-}" ] || { echo "$variable doit pointer vers une image existante" >&2; exit 2; }
+  done
+done
 BASE="https://$HOST:$HTTPS_PORT"
 RESOLVE=(--resolve "$HOST:$HTTPS_PORT:127.0.0.1")
 
@@ -91,22 +98,13 @@ eq "GET /api/auth/me" 200 "$(c -H "$(auth "$AGENT")" "$BASE/api/auth/me")"
 eq "  role agent" agent "$(jget "$TMP/b" "d['role']")"
 eq "GET /api/auth/me sans jeton" 401 "$(c "$BASE/api/auth/me")"
 
-echo "== 3. Enrolement (captures synthetiques)"
-IMG="$TMP/img"; mkdir -p "$IMG"
-if ! "$PYTHON" -W ignore::UserWarning -c "
-import sys
-from biometrics.evaluation.experiments import generate_capture as g
-d=sys.argv[1]
-# Graines = essais de l'evaluation (voir deploy/make-demo-fixtures.py) : A = indice 20 (capture 0 puis 1), B = indice 21, bad = indice 39 capture 1.
-for name,ident,cap in (('a_enr',120,1200),('a_ver',120,1201),('b_enr',121,1210),('bad',139,1391)):
-    for mod,short in (('face','face'),('fingerprint','fp')):
-        open(f'{d}/{name}_{short}.png','wb').write(g(ident,cap,mod))
-" "$IMG"; then echo "generation des captures impossible (PYTHON=$PYTHON doit importer biometrics)" >&2; exit 2; fi
+echo "== 3. Enrolement (images fournies)"
 enroll() {  # $1 = prefixe d'images, $2 = CNIE
+  local face_var="SMOKE_${1^^}_FACE" fp_var="SMOKE_${1^^}_FP"
   c -X POST -H "$(auth "$AGENT")" --form-string first_name=Demo --form-string last_name=Smoke \
     --form-string "cnie=$2" --form-string phone=000000000 --form-string email=fake@example.test \
-    --form-string consent=true -F "face_image=@$IMG/$1_face.png;type=image/png" \
-    -F "fingerprint_image=@$IMG/$1_fp.png;type=image/png" "$BASE/api/enroll"
+    --form-string consent=true -F "face_image=@${!face_var};type=image/png" \
+    -F "fingerprint_image=@${!fp_var};type=image/png" "$BASE/api/enroll"
 }
 CNIE_A="SMOKE-$RANDOM$RANDOM"; CNIE_B="SMOKE-$RANDOM$RANDOM"
 eq "POST /api/enroll client A" 201 "$(enroll a_enr "$CNIE_A")"
@@ -120,8 +118,9 @@ eq "POST /api/enroll CNIE deja enrolee" 409 "$(enroll a_enr "$CNIE_A")"
 echo "== 4. DAB : retrait nominal (nginx -> signer -> backend)"
 challenge() { c -X POST -H 'Content-Type: application/json' -d "{\"identifier\":\"$1\",\"amount\":\"$2\"}" "$BASE/api/atm/auth/challenge"; }
 verify() {  # $1 client, $2 defi, $3 prefixe d'images
+  local face_var="SMOKE_${3^^}_FACE" fp_var="SMOKE_${3^^}_FP"
   c -X POST --form-string "client_id=$1" --form-string "challenge_id=$2" \
-    -F "face_image=@$IMG/$3_face.png;type=image/png" -F "fingerprint_image=@$IMG/$3_fp.png;type=image/png" "$BASE/api/atm/verify"
+    -F "face_image=@${!face_var};type=image/png" -F "fingerprint_image=@${!fp_var};type=image/png" "$BASE/api/atm/verify"
 }
 authorize() {  # client compte montant defi session idem
   c -X POST -H 'Content-Type: application/json' -d "{\"client_id\":\"$1\",\"account_id\":\"$2\",\"amount\":\"$3\",\"challenge_id\":\"$4\",\"session_id\":\"$5\",\"idempotency_key\":\"$6\"}" "$BASE/api/atm/withdrawals/authorize"

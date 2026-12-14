@@ -1,8 +1,9 @@
 // Parcours de bout en bout (navigateur reel) sur la pile Compose : 6 scenarios documentes.
-// Donnees FICTIVES, biometrie SYNTHETIQUE. Les scenarios s'enchainent (mode serie) et partagent
+// Donnees client FICTIVES ; les images sont fournies explicitement par l'operateur.
+// Les scenarios s'enchainent (mode serie) et partagent
 // deux clients fictifs crees par le test lui-meme (CNIE uniques par execution).
 const { test, expect } = require('@playwright/test');
-const { sanitized, shot, fixture, uniqueCnie } = require('./support');
+const { sanitized, shot, biometricImage, uniqueCnie } = require('./support');
 
 test.describe.configure({ mode: 'serial' });
 
@@ -35,14 +36,14 @@ async function consentAndVerify(page) {
 }
 
 // Enrolement complet par l'interface ; retourne l'identifiant du client.
-async function enrollViaUi(page, client, prefix) {
+async function enrollViaUi(page, client, imagePrefix) {
   await page.getByRole('link', { name: 'Enrôlement', exact: true }).click();
   await fillIdentity(page, client);
   await consentAndVerify(page);
   await page.getByRole('button', { name: 'Continuer vers la capture biométrique' }).click();
   await expect(page.getByRole('heading', { name: /étape 2 sur 2/ })).toBeVisible();
-  await page.locator('#face-image').setInputFiles(fixture(`${prefix}_visage.png`));
-  await page.locator('#fingerprint-image').setInputFiles(fixture(`${prefix}_empreinte.png`));
+  await page.locator('#face-image').setInputFiles(biometricImage(`${imagePrefix}_FACE`));
+  await page.locator('#fingerprint-image').setInputFiles(biometricImage(`${imagePrefix}_FINGERPRINT`));
   await page.getByRole('button', { name: 'Enrôler le client' }).click();
   const ok = page.getByText(/Client enrôlé avec succès/);
   await expect(ok).toBeVisible();
@@ -89,10 +90,10 @@ async function atmStart(page, client, amountLabel) {
   await page.getByRole('button', { name: 'Continuer' }).click();
 }
 
-async function atmBiometrics(page, prefix) {
+async function atmBiometrics(page, imagePrefix) {
   await expect(page.getByRole('heading', { name: 'Vérification biométrique' })).toBeVisible();
-  await page.getByLabel('Image du visage').setInputFiles(fixture(`${prefix}_visage.png`));
-  await page.getByLabel("Image de l'empreinte").setInputFiles(fixture(`${prefix}_empreinte.png`));
+  await page.getByLabel('Image du visage').setInputFiles(biometricImage(`${imagePrefix}_FACE`));
+  await page.getByLabel("Image de l'empreinte").setInputFiles(biometricImage(`${imagePrefix}_FINGERPRINT`));
   await page.getByRole('button', { name: 'Vérifier' }).click();
 }
 
@@ -140,7 +141,7 @@ test('S2 creation client : le consentement est obligatoire', async ({ page }) =>
 // ---------- scenario 3 ----------
 test('S3 enrolement visage + empreinte', async ({ page }) => {
   await loginAgency(page, 'agent1');
-  clientA.id = await enrollViaUi(page, clientA, 'clientA_enrolement');
+  clientA.id = await enrollViaUi(page, clientA, 'A_ENROLL');
   await closeTotp(page);
   await shot(page, '03_enrolement_reussi');
   await page.getByRole('link', { name: 'Ouvrir la fiche client' }).click();
@@ -150,7 +151,7 @@ test('S3 enrolement visage + empreinte', async ({ page }) => {
   // Le QR TOTP n'est montre qu'une fois : absent de la fiche.
   await expect(page.getByAltText('QR code TOTP')).toHaveCount(0);
   // Un deuxieme client (utilise par les scenarios 5 et 6), enrole dans la meme session.
-  clientB.id = await enrollViaUi(page, clientB, 'clientB_enrolement');
+  clientB.id = await enrollViaUi(page, clientB, 'B_ENROLL');
   await closeTotp(page);
 });
 
@@ -163,7 +164,7 @@ test('S4 retrait DAB reussi', async ({ page, browser }) => {
 
   await atmStart(page, clientA, /500/);
   await shot(page, '04a_dab_biometrie');
-  await atmBiometrics(page, 'clientA_retrait');
+  await atmBiometrics(page, 'A_VERIFY');
   await expect(page.getByRole('heading', { name: 'Confirmation' })).toBeVisible();
   await expect(page.locator('body')).not.toContainText(/score/i);
   await page.getByRole('button', { name: 'Confirmer le retrait' }).click();
@@ -182,7 +183,7 @@ test('S4 retrait DAB reussi', async ({ page, browser }) => {
 test("S5a biometrie refusee puis orientation vers l'agence", async ({ page }) => {
   for (let essai = 1; essai <= 3; essai += 1) {
     await atmStart(page, clientB, /200/);
-    await atmBiometrics(page, 'inconnu');
+    await atmBiometrics(page, 'OTHER');
     await expect(page.getByRole('heading', { name: 'Vérification refusée' })).toBeVisible();
     await expect(page.locator('body')).not.toContainText(/score/i);
     if (essai === 1) await shot(page, '05a_dab_verification_refusee');
