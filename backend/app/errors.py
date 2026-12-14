@@ -76,6 +76,7 @@ MESSAGE_CODES = {
     "Separate agent and supervisor roles required": "separate_roles_required",
     # Misc
     "Evaluation metrics are unavailable in production": "metrics_unavailable",
+    "Real evaluation metrics are not published": "metrics_not_published",
     # Starlette defaults (unknown route, wrong method)
     "Not Found": "not_found",
     "Method Not Allowed": "method_not_allowed",

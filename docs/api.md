@@ -281,7 +281,7 @@ renommés, le frontend doit les comparer tels quels.
 | Comptes et gabarits | `account_not_found`, `template_not_found` (404), `account_not_active`, `no_active_template` (403), `client_revoked` (409) |
 | Défi, session, DAB | `fallback_required` (429, avec `Retry-After`), `challenge_not_found`, `session_not_found` (404), `atm_not_active`, `challenge_binding_mismatch`, `totp_not_enrolled`, `totp_invalid` (code TOTP faux, distinct d'une signature DAB refusée) (403/401), `challenge_used_or_expired`, `session_used_or_expired` (409) |
 | Retraits | `invalid_amount` (422), `insufficient_balance`, `daily_limit_exceeded`, `idempotency_key_reused`, `transaction_already_executed` (409), `transaction_binding_mismatch`, `supervisor_approval_required`, `separate_roles_required`, `approval_mismatch` (jeton d'approbation lié à une autre opération), `approval_reused` (jeton déjà consommé) (403) |
-| Divers | `no_match` (404, `/identify`), `metrics_unavailable` (404), `validation_error` (422), `not_found` (404), `method_not_allowed` (405), `internal_error` (500) |
+| Divers | `no_match` (404, `/identify`), `metrics_unavailable` (404), `metrics_not_published` (404, `/metrics/real` sans rapport publié), `validation_error` (422), `not_found` (404), `method_not_allowed` (405), `internal_error` (500) |
 | Repli par statut (message inconnu) | `bad_request` 400, `authentication_failed` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, `conflict` 409, `payload_too_large` 413, `unsupported_media_type` 415, `invalid_request` 422, `rate_limited` 429, `internal_error` 500, `service_unavailable` 503, sinon `http_<statut>` |
 
 ## Limite d'essais biométriques par client
